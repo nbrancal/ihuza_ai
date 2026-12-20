@@ -197,7 +197,12 @@ def build():
     by = pd.read_parquet(PROC / "buyers.parquet")
     sp = pd.read_parquet(PROC / "split.parquet")
     res = META["test"]["results"]
-    ih = res["Ihuza v2 (text + categories + history)"]["all"]
+    V2 = "Ihuza v2 (text + categories + history)"
+    LIVE = META.get("deployed_row") if META.get("deployed_row") in res else V2
+    V3 = LIVE != V2                       # v3 blend is live (src/ihuza/blend.py)
+    BL = META.get("blend", {})
+    ih = res[LIVE]["all"]
+    ih2 = res[V2]["all"]
     pop = res["Popularity (most past wins)"]["all"]
     inc = res["Incumbent (past wins with this buyer, then popularity)"]["all"]
     txt = res["Ihuza without history (text + categories only)"]["all"]
@@ -205,10 +210,12 @@ def build():
     rs = META["test"].get("results_short_request", {})
     v1 = res.get("Previous model v1 (no categories)", {}).get("all")
     v1s = rs.get("Previous model v1 (no categories)", {}).get("all")
-    ihs = rs.get("Ihuza v2 (text + categories + history)", {}).get("all")
-    app = META.get("relevance_filter", {}).get("app_view_2025", {})
+    ihs = rs.get(V2, {}).get("all")
+    ih3s = rs.get(LIVE, {}).get("all") if V3 else None
+    app = (META.get("rollback", {}) if V3 else META).get("relevance_filter", {}).get(
+        "app_view_2025", {})                      # v2 as shown in the app
     n_test = ih["n_tenders"]
-    warm = res["Ihuza v2 (text + categories + history)"]["warm (winner seen before)"]["n_tenders"]
+    warm = res[V2]["warm (winner seen before)"]["n_tenders"]
     cold = 1 - warm / n_test
     nb = t.ocid.map(b.groupby("ocid").size()).fillna(0)
     nw = t.ocid.map(w.groupby("ocid").size()).fillna(0)
@@ -248,16 +255,21 @@ def build():
                 f"A popularity rule gets {pct(pop['Hit@5'])} and the \"usual winners of this "
                 f"buyer\" rule gets {pct(inc['Hit@5'])}." + (
                 f" On {c26['n_tenders']:,} unseen 2026 tenders it is "
-                f"{pct(c26['results']['Ihuza v2 (text + categories + history)']['all']['Hit@5'])}." if c26 else "") +
+                f"{pct(BL['check_2026']['v3']['all']['Hit@5'] if V3 else c26['results'][V2]['all']['Hit@5'])}." if c26 else "") +
                 f" Every suggestion comes with a one-line "
                 f"reason and a short company profile, built only from facts in the data. "
-                f"Version 2 (this report) adds product categories and a relevance check after "
-                f"user testing found a pharmacy suggested for 'tablet'.", "box"),
+                f"Version 2 added product categories and a relevance check after user testing "
+                f"found a pharmacy suggested for 'tablet'." + (
+                f" Version 3 (this report) blends v2 with a learned logistic regression; it finds "
+                f"the real winner more often than v2 ({pct(ih['Hit@5'])} vs {pct(ih2['Hit@5'])} "
+                f"on 2025)." if V3 else ""), "box"),
               table([["What was built", "Status"],
                      ["Clean data pipeline and data dictionary", "Done"],
                      ["Ranking model, tuned on 2024, tested on 2025 against 3 baselines", "Done"],
                      ["Model v2: product categories, relevance check, company descriptions",
                       "Done"],
+                     *([["Model v3: 15 models compared; logistic regression blended with v2",
+                         "Done"]] if V3 else []),
                      ["Saved model (.joblib) and installable Python package", "Done"],
                      ["FastAPI service with validation, health, version, feedback, monitoring",
                       "Done"],
@@ -388,10 +400,12 @@ def build():
 
     # ---------------- 3 method
     wts = META["weights"]
-    story += [P("3. Method (model v2)", "h1"),
+    story += [P("3. Method (model v3)" if V3 else "3. Method (model v2)", "h1"),
               P("The model is deliberately simple, fast on a laptop CPU, and explainable. It "
                 "learns from <b>who bought what</b> and <b>who bid or won</b>. It is a scoring "
-                "model: every supplier gets a score made of a few understandable parts."),
+                "model: every supplier gets a score made of a few understandable parts" + (
+                "; v3 then lets a small learned model adjust the order (step 2b)." if V3
+                else ".")),
               P("Step 1: profiles from history", "h2"),
               bullets(["<b>Words.</b> Each tender's text becomes a TF-IDF vector: words and "
                        "two-word phrases, rare specific words weighted more than common ones, "
@@ -428,6 +442,27 @@ def build():
                 f"deployed model uses all history (2018–2025) with the same weights. The weight "
                 f"for past wins with this buyer came out as 0: bids with the buyer and the "
                 f"overall record already carry that information."),
+              *([P("Step 2b (v3): learned re-ranking", "h2"),
+                 P(f"Version 3 adds a <b>logistic regression</b>, a model that learns from "
+                   f"examples which features make a supplier the winner. It was trained on "
+                   f"{BL['training_rows']['rows']:,} (tender, supplier) pairs from 2023, "
+                   f"{BL['training_rows']['winners']:,} of them real winners "
+                   f"(full texts and short requests; history 2018–2022). Besides v2's seven "
+                   f"features it reads a BM25 word match (a second way of scoring shared words) "
+                   f"and votes from the winners of the {BL.get('knn_tenders', 50)} most similar "
+                   f"past tenders. For each request it re-scores the "
+                   f"{BL.get('candidates_per_request', 300)} most relevant suppliers, and the "
+                   f"final score is <b>{BL.get('lr_share', 0.3)} × learned score + "
+                   f"{1 - BL.get('lr_share', 0.3):.1f} × v2 score</b> (each scaled 0–1 per "
+                   f"request). The share {BL.get('lr_share', 0.3)} was chosen on 2024 among six "
+                   f"options, because the logistic regression alone made more wrong-trade "
+                   f"suggestions on short requests. The relevance check below still applies, "
+                   f"and the new-suppliers view and the buyer searches keep v2 scoring."),
+                 P("Choosing v3: 15 methods from five families (word matching, BM25, LSA, "
+                   "category match, neighbour voting, rank fusion, logistic regression, gradient "
+                   "boosting and the earlier versions) were compared on the same split "
+                   "(notebooks/Model_comparison.ipynb). Rollback to v2 is one setting "
+                   "(<font face='Courier'>IHUZA_SCORER=v2</font>).", "small")] if V3 else []),
               P("Step 3: relevance check before showing", "h2"),
               P("A supplier is shown only if it has some word match (≥ 0.02) <b>and</b> has bid "
                 "on or won in at least one of the request's product categories (overlap ≥ 0.02). "
@@ -470,7 +505,9 @@ def build():
                 f"are ranked. Hit@k is the share of tenders with a real winner in the top k; MRR "
                 f"is the mean of 1 / rank of the best-placed winner. Tied scores get the average "
                 f"position, so a weak method cannot win by luck. Tenders won only by new firms "
-                f"({cold:.0%}) count as misses for every method.")]
+                f"({cold:.0%}) count as misses for every method." + (
+                " The v3 row is ranked as in the app (relevance check on); the others rank all "
+                "candidates." if V3 else ""))]
     rows = [["Method", "Hit@5", "Hit@10", "MRR", "Off-cat."]]
     for n, r in res.items():
         a = r["all"]
@@ -489,23 +526,32 @@ def build():
                 f"random would succeed about 0.1% of the time. Matching words and categories "
                 f"alone ({pct(txt['Hit@5'])}) already beats both baselines; history adds a "
                 f"further step."),
-              *([KeepTogether([P("Short requests and v2 against v1", "h2"),
+              *([KeepTogether([P("Short requests, and the versions compared", "h2"),
                  P("People type a line, not a full tender. Each method was also tested on the "
-                   "first line of each 2025 tender only. The last row is what the app shows, "
-                   "after the relevance check."),
+                   "first line of each 2025 tender only. The rows marked 'as in the app' are "
+                   "after the relevance check; the last row is what the app shows now."),
                  table([["", "Full text Hit@5", "Short request Hit@5", "Off-cat. full / short"],
                         ["Ihuza v1", pct(v1["Hit@5"]), pct(v1s["Hit@5"]),
                          f"{pct(v1['off_category@5'])} / {pct(v1s['off_category@5'])}"],
-                        ["Ihuza v2 (ranking)", pct(ih["Hit@5"]), pct(ihs["Hit@5"]),
-                         f"{pct(ih['off_category@5'])} / {pct(ihs['off_category@5'])}"],
+                        ["Ihuza v2 (ranking)", pct(ih2["Hit@5"]), pct(ihs["Hit@5"]),
+                         f"{pct(ih2['off_category@5'])} / {pct(ihs['off_category@5'])}"],
                         ["Ihuza v2 as shown in the app", pct(app["full"]["Hit@5"]),
                          pct(app["short"]["Hit@5"]),
                          f"{pct(app['full']['off_category@5'])} / "
-                         f"{pct(app['short']['off_category@5'])}"]],
+                         f"{pct(app['short']['off_category@5'])}"],
+                        *([["Ihuza v3 (live, as in the app)", pct(ih["Hit@5"]),
+                            pct(ih3s["Hit@5"]),
+                            f"{pct(ih['off_category@5'])} / {pct(ih3s['off_category@5'])}"]]
+                          if V3 and ih3s else [])],
                        [5.6 * cm, 3.4 * cm, 3.8 * cm, 4.2 * cm], bold_last=True),
                  P("v2 finds the real winner about as often as v1, makes about a third fewer "
                    "wrong-trade suggestions, and suggests buyers that are new to a supplier "
-                   "more often (below).", "small")])] if v1 and v1s and ihs and app else []),
+                   "more often (below)." + (
+                   f" v3 finds the winner more often than v2 on both full texts and short "
+                   f"requests (paired difference +{100 * BL['test_2025']['full']['v3_minus_v2']['Hit@5'][0]:.1f} "
+                   f"and +{100 * BL['test_2025']['short']['v3_minus_v2']['Hit@5'][0]:.1f} points, both "
+                   f"significant), with slightly more wrong-trade suggestions on short requests."
+                   if V3 else ""), "small")])] if v1 and v1s and ihs and app else []),
               P("Results by group (Hit@5)", "h2")]
     if CHECK26.exists():
         c26 = json.loads(CHECK26.read_text(encoding="utf-8"))
@@ -513,6 +559,10 @@ def build():
         rows26 = [["Method", "Hit@5", "Hit@10", "MRR"]] + [
             [n, pct(r["all"]["Hit@5"]), pct(r["all"]["Hit@10"]), f"{r['all']['MRR']:.3f}"]
             for n, r in r26.items()]
+        if V3:
+            b26 = BL["check_2026"]["v3"]["all"]
+            rows26.append([LIVE + ", as in the app", pct(b26["Hit@5"]), pct(b26["Hit@10"]),
+                           f"{b26['MRR']:.3f}"])
         check26 = [KeepTogether([
             P("Second check: unseen 2026 tenders", "h2"),
             P(f"The deployed model (history 2018–2025) was also run on the "
@@ -524,17 +574,20 @@ def build():
             P("2026 is a partial year; some tenders are still being awarded.", "small")])]
     else:
         check26 = []
-    groups = list(res["Ihuza v2 (text + categories + history)"])
+    groups = list(res[V2])
     short = {"Popularity (most past wins)": "Popularity",
              "Incumbent (past wins with this buyer, then popularity)": "Incumbent",
              "Ihuza without history (text + categories only)": "Ihuza, no history",
              "Previous model v1 (no categories)": "Ihuza v1",
-             "Ihuza v2 (text + categories + history)": "Ihuza"}
+             V2: "Ihuza v2" if V3 else "Ihuza",
+             "Ihuza v3 (0.3 x logistic regression + 0.7 x v2)": "Ihuza v3"}
     rows = [["Group", "Tenders"] + [short[n] for n in res]]
     for g in groups:
-        rows.append([g, f"{res['Ihuza v2 (text + categories + history)'][g]['n_tenders']:,}"] +
+        rows.append([g, f"{res[V2][g]['n_tenders']:,}"] +
                     [pct(res[n][g]["Hit@5"]) for n in res])
-    story += [table(rows, [4.6 * cm, 1.6 * cm, 2.0 * cm, 2.0 * cm, 2.4 * cm, 2.0 * cm, 2.4 * cm]),
+    gw = ([3.9 * cm, 1.5 * cm, 1.9 * cm, 1.9 * cm, 2.2 * cm, 1.8 * cm, 1.8 * cm, 2.0 * cm]
+          if len(res) == 6 else [4.6 * cm, 1.6 * cm, 2.0 * cm, 2.0 * cm, 2.4 * cm, 2.0 * cm, 2.4 * cm])
+    story += [table(rows, gw),
               P("A group row counts a hit only if a winner from that group is in the top 5.",
                 "small"),
               *check26,
@@ -543,7 +596,11 @@ def build():
                        "narrows the gap; the popularity rule never finds them in the top 5.",
                        "<b>Emerging winners</b> (0–3 past wins) are the weak spot: the history "
                        "bonus pushes them down, and matching alone does better. This is why the "
-                       "dashboard offers a <b>New suppliers</b> view.",
+                       "dashboard offers a <b>New suppliers</b> view." + (
+                       f" v3 trades a little exposure for accuracy: emerging firms fill "
+                       f"{pct(BL['test_2025']['emerging_in_top5']['v3'])} of top-5 slots instead "
+                       f"of {pct(BL['test_2025']['emerging_in_top5']['v2'])} with v2, so the "
+                       f"New suppliers view keeps v2 scoring." if V3 else ""),
                        f"<b>Supplier → buyers:</b> for {sb['n_suppliers']} suppliers that won in "
                        f"2025, a buyer they actually won from is in their top 5 suggested buyers "
                        f"{pct(sb['Hit@5'])} of the time ({pct(sb['Hit@5 (new buyers only)'])} for "
@@ -557,7 +614,11 @@ def build():
                 ".</font>, source in <font face='Courier'>src/ihuza</font>). Training saves "
                 "<font face='Courier'>src/artifacts/ihuza_model.joblib</font> (50 MB, float32 storage "
                 "with identical rankings) and <font face='Courier'>metadata.json</font> "
-                "(version, weights, all metrics)."),
+                "(version, weights, all metrics)." + (
+                f" v3 adds <font face='Courier'>src/artifacts/blend.joblib</font> "
+                f"({BL.get('size_mb', 31):.0f} MB: the logistic regression and the BM25 "
+                f"tables), built by <font face='Courier'>python -m ihuza.pipeline.train_blend"
+                f"</font>; without it the service falls back to v2." if V3 else "")),
               P("API (FastAPI)", "h2"),
               table([["Endpoint", "Purpose"],
                      ["GET /health, GET /version", "Service status; model version, weights, "
@@ -625,7 +686,9 @@ def build():
               P("Manual checks: every dashboard tab was clicked through in a browser. Issues found "
                 "and fixed: buyers with tiny histories ranked first (now need at least 5 tenders), "
                 "filler words in reasons, cut-off buttons, grammar, and suppliers from the wrong "
-                "trade (model v2, see src/reports/model_checks.md).", "small"),
+                "trade (model v2, see src/reports/model_checks.md)." + (
+                " After the switch to v3 the same checks pass, and new tests check the blend "
+                "and the rollback to v2." if V3 else ""), "small"),
               P("<b>User feedback.</b> The feedback buttons store each vote with the model "
                 "version; the dashboard can download all feedback as CSV and "
                 "<font face='Courier'>src/ihuza/pipeline/export_feedback.py</font> turns it into a log. "
@@ -656,6 +719,8 @@ def build():
               P("pip install -r requirements.txt &amp;&amp; pip install -e .<br/>"
                 "python -m ihuza.pipeline.build_data&nbsp;&nbsp;&nbsp;&nbsp;# ~2 min<br/>"
                 "python -m ihuza.pipeline.train_model&nbsp;&nbsp;&nbsp;# ~7 min<br/>"
+                + ("python -m ihuza.pipeline.train_blend&nbsp;&nbsp;&nbsp;# v3, ~2 min<br/>"
+                   if V3 else "") +
                 "python -m ihuza.pipeline.build_db<br/>"
                 "python -m pytest -q<br/>"
                 "streamlit run src/ihuza/dashboard/streamlit_app.py<br/>"
@@ -693,8 +758,13 @@ def build():
                      ["Winners are not linked to lots, so a firm that won one lot of a mixed "
                       "tender is linked to all of it", "Use contract items (2024 onwards) as "
                       "they grow"],
-                     ["Simple weighted score", "Learning-to-rank (e.g. LightGBM) on the same "
-                                               "features"],
+                     *([["v3 gives emerging firms slightly fewer top-5 slots than v2",
+                         "Watch exposure in monitoring; keep the New suppliers view on v2"],
+                        ["Learned part is a linear model on 9 features; gradient boosting did "
+                         "not beat it", "Retrain each year; more features (lots, prices) as "
+                                       "data improves"]] if V3 else
+                       [["Simple weighted score", "Learning-to-rank (e.g. LightGBM) on the same "
+                                                  "features"]]),
                      ["Feedback stored but not yet used; resets on a free host",
                       "Officer feedback loop and a hosted database"],
                      ["Public buyers, goods only", "Services and works tenders; private and "

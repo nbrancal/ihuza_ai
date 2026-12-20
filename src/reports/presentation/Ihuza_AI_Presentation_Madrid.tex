@@ -1,0 +1,507 @@
+% =====================================================================
+%  Ihuza AI -- project presentation (Beamer, Madrid theme, classic)
+%  Build:  pdflatex Ihuza_AI_Presentation_Madrid.tex   (run twice)
+%  Needs:  beamer, tikz, pgfplots, booktabs, colortbl
+%  Images: figures/app_milk_buyers.jpg, figures/qr_app.png
+%  Figures come from src/artifacts/metadata.json, src/reports/*.md,
+%  notebooks/Model_comparison.ipynb, docs/pilot_plan.md and the raw
+%  Umucyo OCDS bulk download (row counts).
+% =====================================================================
+\documentclass[aspectratio=169,10pt,t]{beamer}
+\usetheme{Madrid}
+% Classic Madrid look: default Madrid colours, rounded title boxes, infolines footer.
+\definecolor{ihdark}{HTML}{1F2466}
+\definecolor{ihgreen}{HTML}{3333B3}
+\definecolor{ihteal}{HTML}{2B2BA0}
+\definecolor{ihmint}{HTML}{A9B1E6}
+\definecolor{ihlight}{HTML}{E6E8F7}
+\definecolor{ihgold}{HTML}{F0A830}
+\definecolor{ihgoldtext}{HTML}{F0A830}
+\definecolor{ihamber}{HTML}{FDEFD8}
+\definecolor{ihbrown}{HTML}{B5473A}
+\definecolor{ihgrey}{HTML}{62657A}
+\definecolor{ihbar}{HTML}{B3B5C2}
+\definecolor{ihrule}{HTML}{C8CBD8}
+\definecolor{ihtext}{HTML}{1A1A1A}
+\setbeamercolor{normal text}{fg=ihtext}
+\setbeamerfont{frametitle}{series=\bfseries}
+\usepackage{booktabs}
+\usepackage{colortbl}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18,
+  sqlegend/.style={legend image code/.code={\fill[#1] (0cm,-0.08cm) rectangle (0.2cm,0.12cm);}}}
+% p-columns through a minipage (avoids an array/colortbl clash in some MiKTeX installs)
+\newcolumntype{P}[1]{>{\begin{minipage}[t]{#1}\raggedright\arraybackslash\strut}l<{\strut\end{minipage}}}
+
+\setbeamertemplate{navigation symbols}{}
+\hypersetup{pdftitle={Ihuza AI},pdfauthor={HuzaTech},colorlinks=false,pdfborder={0 0 0}}
+
+% ---------------------------------------------------------------------
+%  Helpers
+% ---------------------------------------------------------------------
+\newcommand{\hd}[1]{{\large\bfseries\color{ihdark}#1}\par\vspace{4pt}}
+\newcommand{\hl}[1]{{\bfseries\color{ihteal}#1}}
+\newcommand{\warn}[1]{{\bfseries\color{ihbrown}#1}}
+\newcommand{\lnk}[2]{\href{#1}{\underline{#2}}}
+\newcommand{\src}[1]{\par\vfill{\scriptsize\color{ihgrey}#1\par}\vspace{3pt}}
+\newcommand{\lead}[1]{{\normalsize #1}\par\vspace{8pt}}
+\newcommand{\REPO}{https://github.com/Umumasayii/ihuza_ai/blob/main}
+\newcommand{\APP}{https://ihuzaai.streamlit.app/}
+\newcommand{\rowhl}{\rowcolor{ihlight}}
+\newcommand{\tile}[2]{\begin{tikzpicture}\node[fill=ihlight,rounded corners=3pt,minimum width=2.75cm,minimum height=1.35cm,align=center,inner sep=3pt]{{\LARGE\bfseries\color{ihdark}#1}\\[2pt]{\scriptsize\color{ihtext}#2}};\end{tikzpicture}}
+\newcommand{\step}[2]{{\bfseries\color{ihteal}#1\ \ }#2}
+
+\title[Ihuza AI]{Ihuza AI}
+\subtitle{Connecting Rwandan suppliers with public buyers}
+\author[HuzaTech]{HuzaTech}
+\institute[PACE]{PACE Advanced Applied AI \textbullet{} MINICOM use case \#13}
+\date[18 Dec 2026]{18 December 2026}
+
+\begin{document}
+
+\begin{frame}[plain,c]
+  \begin{columns}[c]
+    \begin{column}{0.54\textwidth}
+      \begin{beamercolorbox}[rounded=true,shadow=true,sep=10pt,center]{title}
+        {\usebeamerfont{title}\Huge\bfseries Ihuza AI}\par\vspace{4pt}
+        {\usebeamerfont{subtitle}\large Connecting Rwandan suppliers with public buyers}
+      \end{beamercolorbox}\par\vspace{6pt}
+      {\centering\small\itshape Ihuza means ``to connect'' in Kinyarwanda.\par}\vspace{10pt}
+      {\centering{\bfseries\color{ihgreen}Presented by HuzaTech}\par\vspace{3pt}
+      \small Niyobyose Brancal \textbullet{} Iradukunda Hope Celine\\
+      Merci RUYANGA \textbullet{} Marie Claire Uwiringiyimana\\ Nzeyimana Moses\par\vspace{8pt}
+      \footnotesize PACE Advanced Applied AI \textbullet{} MINICOM use case \#13\\ 18 December 2026\par}
+    \end{column}
+    \begin{column}{0.40\textwidth}
+      \begin{block}{Agenda}
+        \small
+        \begin{tabular}{@{}l@{\hspace{10pt}}l@{}}
+      {\color{ihgreen}\bfseries 1} & Introduction\\[4pt]
+      {\color{ihgreen}\bfseries 2} & Problem statement and objective\\[4pt]
+      {\color{ihgreen}\bfseries 3} & Dataset and data preparation\\[4pt]
+      {\color{ihgreen}\bfseries 4} & Baseline model and model comparison\\[4pt]
+      {\color{ihgreen}\bfseries 5} & Metrics and observations\\[4pt]
+      {\color{ihgreen}\bfseries 6} & Conclusion\\[4pt]
+        \end{tabular}\par\vspace{2pt}
+        {\color{ihgold}\bfseries Live demo:} \lnk{\APP}{ihuzaai.streamlit.app}
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% =====================================================================
+\section{Introduction}
+% =====================================================================
+\begin{frame}{Ihuza AI: a matchmaker for public purchases}
+  \lead{Rwanda's public institutions publish thousands of tenders a year. Ihuza AI learns from past ones and
+  shows \hl{who has bought or supplied similar goods before}.}
+  \begin{center}
+  \begin{tikzpicture}[
+      box/.style={draw=ihgreen,line width=0.8pt,rounded corners=4pt,fill=ihlight,align=center,
+                  text width=3.7cm,minimum height=1.5cm,font=\small},
+      core/.style={box,fill=ihgreen,draw=ihgreen,text=white,font=\small\bfseries},
+      arr/.style={-{Stealth[length=7pt]},line width=1pt,color=ihgreen}]
+    \node[box] (data) {\textbf{Past public tenders}\\ 18,367 goods tenders\\ 2018--2025, from Umucyo};
+    \node[core,right=0.75cm of data] (ai) {Ihuza AI\\[2pt] \mdseries\footnotesize compares words, products\\ and track records};
+    \node[box,right=0.75cm of ai,yshift=0.95cm] (sup) {\textbf{A supplier asks:}\\ ``Who buys what I sell?''\\ $\rightarrow$ list of public buyers};
+    \node[box,right=0.75cm of ai,yshift=-0.95cm] (buy) {\textbf{A buyer asks:}\\ ``Who can supply this?''\\ $\rightarrow$ up to 5 suppliers};
+    \draw[arr] (data) -- (ai);
+    \draw[arr] (ai.east) -- (sup.west);
+    \draw[arr] (ai.east) -- (buy.west);
+  \end{tikzpicture}
+  \end{center}
+  \begin{columns}[T]
+    \begin{column}{0.31\textwidth}\footnotesize\hl{Evidence, not guesses.} Each suggestion shows its past tenders.\end{column}
+    \begin{column}{0.31\textwidth}\footnotesize\hl{Plain language.} Search in English, French or Kinyarwanda.\end{column}
+    \begin{column}{0.31\textwidth}\footnotesize\warn{AI suggests and ranks to recommend.}\end{column}
+  \end{columns}
+  \src{Ihuza means ``to connect'' in Kinyarwanda. Live at \lnk{\APP}{ihuzaai.streamlit.app}.}
+\end{frame}
+
+% =====================================================================
+\section{Problem statement and objective}
+% =====================================================================
+\begin{frame}{Problem: few bidders, and suppliers cannot see the buyers}
+  \begin{columns}[T]
+    \begin{column}{0.47\textwidth}
+      \hd{The problem}
+      {\fontsize{30}{32}\selectfont\bfseries\color{ihteal}4.05}\par
+      \small bids per goods tender on average (2018--2025).\par\vspace{6pt}
+      \begin{itemize}\setlength{\itemsep}{3pt}
+        \item The records are public on Umucyo, but searching years of bids and awards by hand is slow.
+        \item Buyers fall back on the firms they already know.
+        \item Small and new firms do not know which institutions buy their products.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \hd{Our objective}
+      \small Given a short description of goods, \textbf{rank the suppliers most likely to win} (and the buyers most
+      likely to buy), then show the top five with evidence.\par\vspace{4pt}
+      \hl{Success:} the real winner appears in the top five more often than with simple rules.\par\vspace{8pt}
+      \hd{Words we use}
+      \small
+      \renewcommand{\arraystretch}{1.15}
+      \begin{tabular}{@{}lP{5.0cm}@{}}
+        \hl{Tender} & A public request to buy goods, such as laptops.\\
+        \hl{Bid} & A supplier's priced offer for a tender.\\
+        \hl{Winner} & The supplier that received the contract.\\
+      \end{tabular}
+    \end{column}
+  \end{columns}
+  \src{Ihuza AI \lnk{\REPO/src/reports/data_summary.md}{data summary}.}
+\end{frame}
+
+% =====================================================================
+\section{Dataset and data preparation}
+% =====================================================================
+\begin{frame}{Dataset: 3.4 million rows of open procurement records}
+  \lead{Source: \hl{Umucyo}, Rwanda's e-procurement portal, published by the Rwanda Public Procurement Authority
+  as open data (OCDS format).}
+  \begin{columns}[T]
+    \begin{column}{0.50\textwidth}
+      \hd{The raw download: 12 linked tables}
+      \footnotesize
+      \renewcommand{\arraystretch}{1.08}
+      \arrayrulecolor{ihrule}
+      \begin{tabular}{@{}lP{2.9cm}r@{}}
+        \textbf{Table} & \textbf{One row is\ldots} & \textbf{Rows}\\
+        \midrule
+        \rowhl tender items & an item a buyer asked for & \textbf{1,936,306}\\
+        contract items & an item in a contract & 462,037\\
+        parties & a buyer or supplier & 233,109\\
+        award suppliers & a supplier in an award & 195,398\\
+        tenderers & a firm that bid & 180,659\\
+        7 other tables & lots, awards, documents\ldots & 392,881\\
+        \midrule
+        \textbf{Total} & 134 columns & \textbf{3,400,390}\\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+    \begin{column}{0.47\textwidth}
+      \hd{What we kept}
+      \begin{tikzpicture}[f/.style={fill=ihgreen,text=white,font=\footnotesize\bfseries,minimum height=0.6cm,align=center,inner sep=2pt,rounded corners=2pt}]
+        \node[f,minimum width=6.4cm] at (0,0) {50,427 procurement processes, 2018--2026};
+        \node[f,fill=ihteal,minimum width=5.4cm] at (0,-0.72) {22,116 for goods};
+        \node[f,fill=ihmint,text=ihdark,minimum width=4.4cm] at (0,-1.44) {19,996 goods tenders after cleaning};
+        \node[f,fill=ihgold,text=ihdark,minimum width=3.4cm] at (0,-2.16) {14,709 with a winner};
+      \end{tikzpicture}\par\vspace{3pt}
+      \footnotesize \textbf{18,367} tenders (2018--2025) to learn and test, \textbf{1,629} from 2026 to check;
+      \textbf{231 buyers}, \textbf{4,909 suppliers}.\par
+      \scriptsize\color{ihgrey} 1,571 older records (2013--2017) were too few and incomplete, so we left them out.
+    \end{column}
+  \end{columns}
+  \src{Rwanda Public Procurement Authority, \lnk{https://data.open-contracting.org/en/publication/145}{Umucyo OCDS bulk download},
+       \lnk{https://creativecommons.org/licenses/by-nc-sa/4.0/}{CC BY-NC-SA 4.0}. Services and works were left out.}
+\end{frame}
+
+% ---------------------------------------------------------------------
+\begin{frame}{Data preparation: clean, link, and split by time}
+  \begin{columns}[T]
+    \begin{column}{0.46\textwidth}
+      \hd{Three preparation steps}
+      \small
+      \step{1}{\textbf{Link.} Remove duplicates and join each tender to its items, bidders and winners.}\par\vspace{5pt}
+      \step{2}{\textbf{Profile.} Build each supplier's text profile from past tenders: a bid counts once, a win three times.}\par\vspace{5pt}
+      \step{3}{\textbf{Protect.} Contact details were never read. The app hides 60 names that look like individuals.}\par\vspace{8pt}
+      \hd{The target we predict}
+      \small One row = one \textbf{tender--firm pair}.\\
+      $y = 1$ if the firm \textbf{won} that tender (from the award records), else $y = 0$.
+    \end{column}
+    \begin{column}{0.50\textwidth}
+      \hd{Learn from the past, test on the future}
+      \small
+      \renewcommand{\arraystretch}{1.15}
+      \arrayrulecolor{ihrule}
+      \begin{tabular}{@{}llrr@{}}
+        \textbf{Step} & \textbf{Year} & \textbf{Tenders} & \textbf{Pairs (rows)}\\
+        \midrule
+        \rowhl\textbf{Train} & 2023 & \textbf{2,017} & 1.21 million\\
+        Tune & 2024 & 1,787 & --\\
+        \textbf{Test} & 2025 & \textbf{1,584} & 6.95 million\\
+        Check & 2026 & 1,180 & --\\
+        \bottomrule
+      \end{tabular}\par\vspace{6pt}
+      \footnotesize Training uses the 300 most relevant firms per request; the test scores \textbf{all 4,390 firms}.
+      Winning pairs: 3,339 in training (0.28\%), 1,867 in the test.\par\vspace{4pt}
+      \hl{No peeking:} profiles use only years before the tender being scored.
+    \end{column}
+  \end{columns}
+  \src{Ihuza AI \lnk{\REPO/src/reports/data_summary.md}{data summary} and \lnk{\REPO/src/reports/blend.md}{training results}. The 2026 data covers part of the year.}
+\end{frame}
+
+% =====================================================================
+\section{Baseline model and model comparison}
+% =====================================================================
+\begin{frame}{We compared 15 methods on the same 2025 tenders}
+  \begin{columns}[T]
+    \begin{column}{0.58\textwidth}
+      \hd{Hit@5 on 1,584 tenders in 2025}
+      \begin{tikzpicture}
+        \begin{axis}[
+          xbar, bar width=6.5pt, bar shift=0pt,
+          scale only axis, width=3.9cm, height=4.6cm,
+          xmin=0, xmax=43, ymin=0.4, ymax=15.6,
+          ytick={1,...,15},
+          yticklabels={Random, Popularity, Product codes (UNSPSC), Topics (LSA), \textbf{Incumbent (baseline)},
+                       TF-IDF profile, TF-IDF on wins, BM25 word match, k-NN with BM25, k-NN with TF-IDF,
+                       Gradient boosting, TF-IDF + category score, TF-IDF weighted score, Rank fusion (RRF), \textbf{Logistic regression}},
+          yticklabel style={font=\scriptsize}, xtick=\empty,
+          axis x line=none, axis y line*=left, axis line style={ihrule}, y tick style={draw=none},
+          nodes near coords, point meta=explicit symbolic,
+          every node near coord/.style={font=\scriptsize,anchor=west,color=ihtext},
+          legend style={font=\scriptsize,draw=none,fill=none,at={(0.5,-0.03)},anchor=north,legend columns=2,legend cell align=left,/tikz/every even column/.append style={column sep=6pt}},
+          sqlegend,
+        ]
+          \addplot[fill=ihbar,draw=none] coordinates {(0.3,1)[0.3\%] (6.4,2)[6.4\%] (10.0,3)[10.0\%] (12.9,5)[12.9\%]};
+          \addplot[fill=ihmint,draw=none] coordinates {(11.9,4)[11.9\%] (22.5,6)[22.5\%] (25.9,7)[25.9\%] (28.9,8)[28.9\%]};
+          \addplot[fill=ihteal,draw=none] coordinates {(30.7,9)[30.7\%] (31.5,10)[31.5\%] (33.5,11)[33.5\%] (33.5,12)[33.5\%] (34.2,13)[34.2\%] (34.2,14)[34.2\%]};
+          \addplot[fill=ihgold,draw=none] coordinates {(36.3,15)[\textbf{36.3\%}]};
+          \legend{Simple rules, Word matching, Similar tenders \& combined, Best model}
+        \end{axis}
+      \end{tikzpicture}
+    \end{column}
+    \begin{column}{0.39\textwidth}
+      \hd{How to read it}
+      \small A \hl{baseline} is a simple rule to beat. The best one, \textbf{Incumbent}, suggests the buyer's
+      past winners: \textbf{12.9\%}.\par\vspace{5pt}
+      Matching the \textbf{words} of the tender to suppliers' past tenders more than doubles that (BM25: 28.9\%).\par\vspace{5pt}
+      \hl{Logistic regression} learns from 2023 awards how much each signal matters: \textbf{36.3\%},
+      about \textbf{2.8 times} the baseline.\par\vspace{5pt}
+      \footnotesize It also had the best MRR (0.264) and only 3.9\% off-category suggestions.
+    \end{column}
+  \end{columns}
+  \src{\lnk{\REPO/notebooks/Model_comparison.ipynb}{Model comparison notebook}, section 5: 1,584 tenders in 2025, full text, before the app's relevance filter.}
+\end{frame}
+
+% ---------------------------------------------------------------------
+\begin{frame}{Final model: logistic regression blended with TF-IDF scoring}
+  \begin{columns}[T]
+    \begin{column}{0.49\textwidth}
+      \hd{The two algorithms we combine}
+      \small
+      \hl{TF-IDF + category score:} TF-IDF gives each word a weight (frequent in this text, rare elsewhere).
+      We score each supplier by how close its past bids and wins are to the request, plus a product-category
+      match, recent activity and past wins, added with fixed weights.\par\vspace{4pt}
+      \hl{Logistic regression (LR):} learns from 2023 awards how much 9 such signals matter and gives
+      each firm a 0--1 chance of winning. Strongest: recent activity, BM25 word match, past wins.\par\vspace{5pt}
+      {\normalsize\bfseries\color{ihdark}Final score $= 0.3\times$ LR $+\ 0.7\times$ TF-IDF score}\par
+      \footnotesize Each score is scaled so the request's best firm gets 1. Highest score = rank 1.
+    \end{column}
+    \begin{column}{0.47\textwidth}
+      \hd{Why this mix?}
+      \small We tried 17 settings on \textbf{2024} tenders (never on the test years). Rule: keep wrong-category
+      suggestions within 1 point of the TF-IDF score, then take the highest Hit@5.\par\vspace{5pt}
+      \footnotesize
+      \renewcommand{\arraystretch}{1.12}
+      \arrayrulecolor{ihrule}
+      \begin{tabular}{@{}lrr@{}}
+        \textbf{Setting (2024)} & \textbf{Hit@5} & \textbf{Off-cat., one line}\\
+        \midrule
+        TF-IDF score alone & 34.4\% & 7.4\%\\
+        LR alone & 34.7\% & \warn{10.8\%}\\
+        \rowhl\textbf{30\% LR + 70\% TF-IDF} & \textbf{35.4\%} & \textbf{8.1\%}\\
+        70\% LR + 30\% TF-IDF & 35.3\% & \warn{8.8\%}\\
+        \bottomrule
+      \end{tabular}\par\vspace{4pt}
+      Limit for one-line requests: 8.4\%. Hit@5 is the mean of full and one-line requests.
+    \end{column}
+  \end{columns}
+  \src{\lnk{\REPO/src/ihuza/blend.py}{Blend code}; \lnk{\REPO/notebooks/Model_comparison.ipynb}{model comparison}, section 9. The TF-IDF score alone is kept as a fallback.}
+\end{frame}
+
+% =====================================================================
+\section{Metrics and observations}
+% =====================================================================
+\begin{frame}{How we measure a good shortlist}
+  \begin{columns}[T]
+    \begin{column}{0.50\textwidth}
+      \hd{Example: one tender, one shortlist}
+      \begin{tikzpicture}[r/.style={draw=ihrule,fill=white,minimum width=5.6cm,minimum height=0.42cm,anchor=west,font=\footnotesize,inner sep=2pt}]
+        \node[font=\footnotesize\itshape,anchor=west] at (0,0.48) {Tender: ``supply of milk'' (illustration)};
+        \node[r,fill=ihgold,draw=ihgold] at (0,0) {\textbf{1.\ \ Firm A \ -- the real winner}};
+        \node[r] at (0,-0.5) {2.\ \ Firm B};
+        \node[r] at (0,-1.0) {3.\ \ Firm C};
+        \node[r] at (0,-1.5) {4.\ \ Firm D};
+        \node[r] at (0,-2.0) {5.\ \ Firm E};
+      \end{tikzpicture}\par\vspace{2pt}
+      \footnotesize\hl{Real winner} = the firm the award record shows got the contract.
+      The model put Firm A first because its past tenders use the same words (\emph{milk, supply}),
+      it won similar tenders before and it was active last year.\par\vspace{4pt}
+      \small Hit@5 \,= \textbf{1} (the winner is in the top five)\\
+      Reciprocal rank \,= 1/1 = \textbf{1} \ (if it were 2nd: 1/2 = 0.5)
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \hd{Our three main measures}
+      \small
+      \hl{Hit@5:} share of tenders where a real winner is in the top five. Higher is better.\par\vspace{5pt}
+      \hl{MRR (mean reciprocal rank):} the average of 1/rank of the first winner. 1st place = 1, 2nd = 0.5,
+      5th = 0.2, missing = 0.\par\vspace{5pt}
+      \hl{Off-category rate:} share of suggestions with no past bid or win in the tender's product category. Lower is better.\par\vspace{6pt}
+      \warn{Why not accuracy?} Only 0.027\% of pairs are winners, so a model that always says ``no'' is 99.97\% accurate and useless.
+    \end{column}
+  \end{columns}
+  \src{Ihuza AI \lnk{\REPO/src/reports/results.md}{metric definitions}.}
+\end{frame}
+
+% ---------------------------------------------------------------------
+\begin{frame}{Results: the real winner is in the top five for 35.3\% of tenders}
+  \lead{2025 test, 1,584 tenders, live-app setting (relevance filter on).}
+  \begin{center}
+    \tile{35.3\%}{Hit@5 \textbullet{} 559 tenders}\hspace{4pt}
+    \tile{41.6\%}{Hit@10 \textbullet{} 659 tenders}\hspace{4pt}
+    \tile{0.261}{MRR}\hspace{4pt}
+    \tile{3.0\%}{off-category}
+  \end{center}\vspace{4pt}
+  \small
+  \renewcommand{\arraystretch}{1.12}
+  \arrayrulecolor{ihrule}
+  \begin{tabular}{@{}lrrrr@{}}
+    \textbf{Test} & \textbf{Tenders} & \textbf{TF-IDF score} & \textbf{Final blend} & \textbf{Gain, points (95\% CI)}\\
+    \midrule
+    \rowhl 2025, full description & 1,584 & 33.5\% & \textbf{35.3\%} & \textbf{+1.8} \ (+0.8 to +2.7)\\
+    2025, one-line request & 1,584 & 27.5\% & \textbf{28.6\%} & \textbf{+1.1} \ (+0.1 to +2.1)\\
+    2026, new data & 1,180 & 28.6\% & \textbf{30.3\%} & \textbf{+1.7} \ (+0.6 to +2.7)\\
+    \bottomrule
+  \end{tabular}\par\vspace{5pt}
+  \footnotesize All three intervals stay above zero, so the gain is unlikely to be luck. Simple rule (buyer's past winners): 12.9\%.
+  \src{\lnk{\REPO/src/reports/blend.md}{Blend test results}. Columns show Hit@5. 95\% intervals from 2,000 paired bootstrap resamples. Slide 6 shows results without the filter, so numbers differ slightly.}
+\end{frame}
+
+% ---------------------------------------------------------------------
+\begin{frame}{Confusion matrix: counting every tender--firm pair}
+  \begin{columns}[T]
+    \begin{column}{0.47\textwidth}
+      \hd{Who appeared in the top five? (2025)}
+      \small
+      \renewcommand{\arraystretch}{1.5}
+      \arrayrulecolor{ihrule}
+      \begin{tabular}{@{}lrr@{}}
+        & \textbf{In top 5} & \textbf{Not in top 5}\\
+        \midrule
+        \textbf{Won} & \cellcolor{ihlight}\textbf{584} \ TP & \cellcolor{ihamber}1,283 \ FN\\
+        \textbf{Did not win} & \cellcolor{ihamber}7,333 \ FP & \cellcolor{ihlight}6,944,811 \ TN\\
+        \bottomrule
+      \end{tabular}\par\vspace{6pt}
+      \footnotesize 6,953,760 pairs in total: 1,584 tenders $\times$ 4,390 firms. The TF-IDF score alone found 558 winning pairs; the final blend finds \textbf{584}.
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \hd{What the numbers mean}
+      \small
+      \hl{Recall 31.3\%:} the shortlists caught 584 of the 1,867 real winners.\par\vspace{4pt}
+      \hl{Precision 7.4\%:} 584 of 7,917 suggestions were winners. The ceiling is about 24\%, because there
+      are only 1,867 winners for 7,917 places.\par\vspace{4pt}
+      \hl{ROC-AUC 0.906:} a random winner is ranked above a random non-winner 91\% of the time.\par\vspace{4pt}
+      \hl{F1 0.119}, \hl{PR-AUC 0.070}: low, as expected when winners are this rare.\par\vspace{4pt}
+      \warn{Accuracy 99.88\%} looks perfect but says little here.
+    \end{column}
+  \end{columns}
+  \src{Ihuza AI, 2025 full-description test. 251 winning pairs had no earlier record, so no model could find them.}
+\end{frame}
+
+% ---------------------------------------------------------------------
+\begin{frame}{Observations: what works and where it falls short}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \hd{What works}
+      \small
+      \begin{itemize}\setlength{\itemsep}{4pt}
+        \item The final blend beats the TF-IDF score on all three tests, including new 2026 data.
+        \item \textbf{2.7 times} the simple rule: 35.3\% vs 12.9\% Hit@5.
+        \item Buyer search: the real buyer is in the top five for \textbf{47.2\%} of 1,904 tenders
+              (listing the busiest buyers: 11.3\%).
+        \item Fast enough to use live: about \textbf{0.4 seconds} per search.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \hd{Where it falls short}
+      \small
+      \begin{itemize}\setlength{\itemsep}{4pt}
+        \item \textbf{188 tenders (11.9\%)} were won only by firms with no past record. There is nothing to match.
+        \item \textbf{Emerging firms} (0--3 past wins): Hit@5 only 7.3\%. Their share of top-five places fell from 10.0\% to 8.9\%.
+              The app keeps a separate emerging-supplier view.
+        \item \textbf{One-line requests} work less well: 28.6\% Hit@5, 8.5\% off-category.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \src{Ihuza AI \lnk{\REPO/src/reports/results.md}{results} and \lnk{\REPO/src/reports/blend.md}{blend evaluation}, 2025 test. Emerging-firm view uses the TF-IDF score.}
+\end{frame}
+
+% =====================================================================
+\section{Conclusion}
+% =====================================================================
+\begin{frame}{Conclusion and next steps}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \hd{What we achieved}
+      \small
+      \begin{itemize}\setlength{\itemsep}{4pt}
+        \item A live tool built on \textbf{3.4 million} open procurement records.
+        \item A tested model: the real winner is in the top five for \textbf{35.3\%} of 2025 tenders,
+              against 12.9\% for the simple rule.
+        \item Results hold on unseen 2026 data.
+        \item Every suggestion shows its evidence; \textbf{a person decides}.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \hd{Next: a three-month pilot}
+      \small
+      \begin{itemize}\setlength{\itemsep}{4pt}
+        \item Partners: MINICOM, 2--3 districts and one business association.
+        \item About \textbf{60 businesses} and \textbf{10 procurement officers}.
+        \item Month 2: add tender alerts. Month 3: compare first bids with similar firms outside the pilot.
+        \item Retrain each year as new Umucyo data is published.
+      \end{itemize}\par\vspace{4pt}
+      {\bfseries\color{ihbrown}Key question: will more first-time suppliers submit a bid?}
+    \end{column}
+  \end{columns}
+  \src{Ihuza AI \lnk{\REPO/docs/pilot_plan.md}{pilot proposal}. Tests used past records; the pilot would measure real participation.}
+\end{frame}
+
+% =====================================================================
+\section{Demo}
+% =====================================================================
+\begin{frame}{Live demo: a milk supplier looks for buyers}
+  \begin{columns}[T]
+    \begin{column}{0.40\textwidth}
+      \includegraphics[height=6.1cm]{figures/app_milk_buyers.jpg}
+    \end{column}
+    \begin{column}{0.57\textwidth}
+      {\large\bfseries\color{ihteal}\lnk{\APP}{ihuzaai.streamlit.app}}\par\vspace{5pt}
+      \hd{1\ \ Type a product}
+      \small Open \textbf{Find buyers} and type \textit{Milk}.\par\vspace{6pt}
+      \hd{2\ \ Read the shortlist}
+      \small \textbf{Ruhango District} comes first: 12 related tenders since 2018, latest in 2025.\par\vspace{6pt}
+      \hd{3\ \ Check the evidence}
+      \small Open \textbf{Evidence and next step}: milk for home-based ECDs in 2021 and 2024, and a link
+      to register on Umucyo.\par\vspace{6pt}
+      \hd{4\ \ The other direction}
+      \small In \textbf{Find suppliers}, a district types ``laptops'' and gets five suppliers.
+    \end{column}
+  \end{columns}
+  \src{Screenshot from the Ihuza AI app, 18 December 2026. ECD: early childhood development centre.}
+\end{frame}
+
+% ---------------------------------------------------------------------
+\begin{frame}[c]
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      \begin{beamercolorbox}[rounded=true,shadow=true,sep=10pt,center]{title}
+        {\Huge\bfseries Murakoze!}\par\vspace{2pt}
+        {\Large Thank you.}
+      \end{beamercolorbox}\par\vspace{12pt}
+      {\centering{\large\bfseries Which product would you try first?}\par\vspace{3pt}
+      \small Questions and discussion\par\vspace{12pt}
+      {\bfseries HuzaTech}\quad\lnk{https://github.com/Umumasayii/ihuza_ai}{Project on GitHub}\par}
+    \end{column}
+    \begin{column}{0.36\textwidth}
+      \centering
+      \href{\APP}{\includegraphics[width=0.78\linewidth]{figures/qr_app.png}}\par\vspace{4pt}
+      {\small Scan to open Ihuza AI}\par\vspace{2pt}
+      {\bfseries\color{ihgreen}\lnk{\APP}{ihuzaai.streamlit.app}}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\end{document}

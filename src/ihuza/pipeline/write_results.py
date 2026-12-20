@@ -23,8 +23,11 @@ SHORT = {
     "Ihuza without history (text + categories only)": "Ihuza, no history",
     "Previous model v1 (no categories)": "Ihuza v1",
     "Ihuza v2 (text + categories + history)": "Ihuza v2",
+    "Ihuza v3 (0.3 x logistic regression + 0.7 x v2)": "Ihuza v3 (live)",
 }
-MAIN = "Ihuza v2 (text + categories + history)"
+V2 = "Ihuza v2 (text + categories + history)"
+_m = json.loads(META.read_text(encoding="utf-8")) if META.exists() else {}
+MAIN = _m.get("deployed_row") or V2       # the model being served
 
 
 def pct(x):
@@ -78,7 +81,7 @@ def main():
     groups = list(next(iter(res.values())))
     ih = res[MAIN]["all"]
     n_test = ih["n_tenders"]
-    cold = 1 - res[MAIN]["warm (winner seen before)"]["n_tenders"] / n_test
+    cold = 1 - res[V2]["warm (winner seen before)"]["n_tenders"] / n_test
     x_pop = ih["Hit@5"] / res["Popularity (most past wins)"]["all"]["Hit@5"]
     x_inc = ih["Hit@5"] / res["Incumbent (past wins with this buyer, then popularity)"]["all"]["Hit@5"]
     L = ["# Results: does Ihuza rank the real winners better than simple baselines?", "",

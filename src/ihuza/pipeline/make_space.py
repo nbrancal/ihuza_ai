@@ -16,7 +16,7 @@ OUT = ROOT / "dist" / "hf_space"
 FILES = [
     "Dockerfile", ".dockerignore", "requirements-deploy.txt", ".streamlit/config.toml",
     "src/artifacts/ihuza_model.joblib", "src/artifacts/metadata.json", "src/artifacts/ihuza.db",
-    "src/artifacts/evidence.joblib",
+    "src/artifacts/evidence.joblib", "src/artifacts/blend.joblib",
     "src/reports/fig_hit_at_5.png",
 ]
 DIRS = ["src/ihuza"]

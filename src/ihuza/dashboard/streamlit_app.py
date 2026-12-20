@@ -13,9 +13,11 @@ Source: Rwanda Public Procurement Authority, Umucyo OCDS open data, CC BY-NC-SA 
 from __future__ import annotations
 
 import html
+import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 import altair as alt
@@ -267,7 +269,7 @@ def fresh(key: str, sig: tuple):
 def run(key: str, sig: tuple, path: str, body: dict, spinner: str):
     with st.spinner(spinner):
         try:
-            ss[key] = {"sig": sig, "data": api.post(path, body)}
+            ss[key] = {"sig": sig, "data": api.post(path, body), "serial": time.time()}
         except ApiError as e:
             ss.pop(key, None)
             show_error(e)
@@ -276,8 +278,169 @@ def run(key: str, sig: tuple, path: str, body: dict, spinner: str):
 def fill(target: str, pick_key: str, examples: dict):
     pick = ss.get(pick_key)
     if pick:
-        ss[target] = examples[pick]
+        ss[target] = [examples[pick]]
         ss[pick_key] = None
+
+
+# ---------------------------------------------------------------- type-ahead products
+@st.cache_data(show_spinner=False)
+def product_names() -> list[str]:
+    """Product names bought in past goods tenders (src/artifacts/products.json, built by
+    ihuza.pipeline.make_products), most common first."""
+    path = APP.parents[1] / "artifacts" / "products.json"
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+
+
+def with_variants(picks: list[str]) -> str:
+    """Request text for the picks. A one-word pick also gets its singular or plural
+    ("Bananas" -> "Bananas, banana"): tenders use either form, and word matching treats
+    them as different words."""
+    out = list(picks)
+    for p in picks:
+        w = p.strip().lower()
+        if re.fullmatch(r"[a-z]{4,}", w):
+            alt = w[:-1] if w.endswith("s") and not w.endswith("ss") else w + "s"
+            out.append(alt)
+    return ", ".join(dict.fromkeys(out))
+
+
+def product_picker(key: str, label_text: str, placeholder: str, examples: dict) -> str:
+    """Type part of a word ("elect") and pick matching products, or press Enter to keep
+    your own words. Returns the picks joined into one request text; ss[key + '_shown']
+    keeps the picks as the user sees them (for the chat question)."""
+    if isinstance(ss.get(key), str):          # value saved by an older version of the page
+        ss[key] = [ss[key]] if ss[key].strip() else []
+    extra = [v for v in ss.get(key) or [] if v]
+    options = list(dict.fromkeys(extra + list(examples.values()) + product_names()))
+    picked = st.multiselect(
+        label_text, options, key=key, accept_new_options=True, placeholder=placeholder,
+        filter_mode="contains", select_all=False,
+        help="Start typing, for example “elect”, and choose from products bought in past "
+             "public tenders. Pick several, or press Enter to use your own words.")
+    picks = [p.strip() for p in picked if p and p.strip()]
+    ss[key + "_shown"] = ", ".join(picks)
+    return with_variants(picks)
+
+
+# ---------------------------------------------------------------- chat-style answers
+def md(text) -> str:
+    """Escape text for markdown so names and titles show as written."""
+    return re.sub(r"([\\`*_\[\]<>#|~])", r"\\\1", str(text if text is not None else ""))
+
+
+def _typed(text: str):
+    for tok in re.split(r"(\s+)", text):
+        yield tok
+        if tok.strip():
+            time.sleep(0.022)
+
+
+def chat_answer(question: str, answer: str, result_key: str):
+    """The request as the user's message, then the ranked answer typed out like a chat
+    reply (once per search; later reruns show it at once)."""
+    with st.chat_message("user", avatar=":material/person:"):
+        st.markdown(question)
+    with st.chat_message("assistant", avatar=":material/handshake:"):
+        tag = f"{result_key}:{(ss.get(result_key) or {}).get('serial')}"
+        typed = ss.setdefault("typed", set())
+        if tag in typed:
+            st.markdown(answer)
+        else:
+            st.write_stream(_typed(answer))
+            typed.add(tag)
+
+
+def understood(res: dict) -> str:
+    words = (res.get("translated_words") or [])[:3]
+    return f" (I read your words as: {md(', '.join(words))})" if words else ""
+
+
+def buyers_answer(res: dict, what: str, registered: bool) -> str:
+    sugg = res["suggestions"]
+    if not sugg:
+        return (f"I could not find a public buyer with clear evidence for *{md(what)}*. Try "
+                "other words, or pick a product from the list.")
+    head = (f"I found **{plural(len(sugg), 'public buyer')}** for *{md(what)}*{understood(res)}. "
+            "Here they are, strongest evidence first:")
+    lines = []
+    for b in sugg:
+        n = b.get("related_tenders") or 0
+        bits = []
+        if registered:
+            pw, pb = b.get("past_wins") or 0, b.get("past_bids") or 0
+            bits.append(f"you won {plural(pw, 'tender')} there before" if pw else
+                        f"you bid there {plural(pb, 'time')} without a win yet" if pb else
+                        "a new buyer for you")
+        if n:
+            last = (b.get("last_related") or {}).get("year")
+            bits.append(f"ran {plural(n, 'related tender')} since 2018"
+                        + (f", most recently in {last}" if last else ""))
+        ev = (b.get("evidence") or [None])[0]
+        if ev:
+            bits.append(f"for example “{md(short(ev['title'], 70))}” ({ev['year']})")
+        lines.append(f"{b['rank']}. **{md(b['name'])}**: " + "; ".join(bits) + ".")
+    tail = ("Open a card below for the evidence and the next step. These are suggestions "
+            "from public records; check Umucyo before you bid.")
+    return head + "\n\n" + "\n".join(lines) + "\n\n" + tail
+
+
+def tenders_answer(res: dict, what: str) -> str:
+    sugg = res["suggestions"]
+    if not sugg:
+        return (f"I found no 2026 tender worded like *{md(what)}*. Try a broader word, or "
+                "another product from the list.")
+    n_open = sum(x["status"] != "awarded" for x in sugg)
+    n = len(sugg)
+    open_txt = ("all of them are already awarded" if n_open == 0 else
+                f"**{n_open}** {'is' if n_open == 1 else 'are'} not yet awarded")
+    head = (f"I found **{plural(n, 'tender')} from 2026** for *{md(what)}*{understood(res)}; "
+            f"{open_txt if n > 1 or n_open else 'it is already awarded'}:")
+    lines = []
+    for x in sugg:
+        status = STATUS_LABEL.get(x["status"], x["status"])
+        dates = ", ".join(v for v in (f"published {x['published']}" if x.get("published") else "",
+                                      f"deadline {x['deadline']}" if x.get("deadline") else "")
+                          if v)
+        lines.append(f"{x['rank']}. **{md(short(x['title'], 80))}**, by {md(x['buyer_name'])}: "
+                     f"{status}" + (f" ({dates})" if dates else "") + ".")
+    tail = ("Search a title on Umucyo for the documents and the latest status. Awarded "
+            "tenders still show who buys your products.")
+    return head + "\n\n" + "\n".join(lines) + "\n\n" + tail
+
+
+def suppliers_answer(res: dict, what: str) -> str:
+    sugg = res["suggestions"]
+    if not sugg:
+        return (f"I could not find suppliers with a clear record for *{md(what)}*. Try other "
+                "words, or switch off a filter.")
+    who = "emerging suppliers" if res["mode"] != "standard" else "suppliers"
+    head = (f"Here {'is' if len(sugg) == 1 else 'are'} the **{len(sugg)} {who}** with the "
+            f"strongest record for *{md(what)}*"
+            + (f" (buyer: {md(res['buyer_name'])})" if res.get("buyer_name") else "")
+            + f"{understood(res)}:")
+    winners = set(res.get("actual_winners") or [])
+    lines = []
+    for x in sugg:
+        n, w = x.get("related_tenders") or 0, x.get("related_wins") or 0
+        bits = [f"took part in {plural(n, 'similar tender')} and won {w}" if n else
+                "no closely related past tender, but it works in this product area"]
+        if x.get("last_active"):
+            bits.append(f"last active {x['last_active']}")
+        tags = (" (woman-led)" if x.get("woman_led") else "") + \
+               (" 🏆 the real winner" if x["name"] in winners else "")
+        lines.append(f"{x['rank']}. **{md(x['name'])}**{tags}: " + "; ".join(bits) + ".")
+    tail = ""
+    if winners:
+        hit = [x for x in sugg if x["name"] in winners]
+        tail = (f"This tender was awarded to {md(', '.join(sorted(winners)))}; "
+                + (f"I ranked it **#{hit[0]['rank']}**. " if hit else
+                   f"it is not in this top {len(sugg)}. "))
+    tail += ("Open a card below for the evidence and profile. Prices, eligibility and "
+             "capacity are not checked; a person decides.")
+    return head + "\n\n" + "\n".join(lines) + "\n\n" + tail
 
 
 # ---------------------------------------------------------------- service status
@@ -443,7 +606,7 @@ if PAGE == "overview":
 
 # ---------------------------------------------------------------- tab 1: find buyers
 if PAGE == "buyers":
-    section("Find public buyers for your products",
+    section("Who will buy my products?",
             "See which public institutions have bought products like yours, with the records "
             "behind each suggestion. No past bids or wins needed.")
     left, right = st.columns([5, 7], gap="large")
@@ -458,10 +621,9 @@ if PAGE == "buyers":
             st.pills("Examples", list(PRODUCT_EXAMPLES), key="bex_pick",
                      on_change=fill, args=("bprod", "bex_pick", PRODUCT_EXAMPLES),
                      label_visibility="collapsed")
-            prod = st.text_area("What products do you supply?", key="bprod",
-                                height=96, max_chars=2000,
-                                placeholder="e.g. maize flour, beans and cooking oil. "
-                                            "English, French or Kinyarwanda.")
+            prod = product_picker("bprod", "What products do you supply?",
+                                  "Start typing a product, e.g. elect, milk, charcoal ...",
+                                  PRODUCT_EXAMPLES)
             with st.expander("More details (optional)", icon=":material/tune:"):
                 bcat = st.text_input("Product category", key="bcat", max_chars=200,
                                      placeholder="e.g. food, ICT equipment, seedlings")
@@ -511,25 +673,26 @@ if PAGE == "buyers":
             res = fresh("biz_res", sig)
             if res:
                 n = len(res["suggestions"])
-                results_header(f"{plural(n, 'public buyer')} for “{short(prod, 48)}”",
-                               [("ranked by evidence", "good")]
-                               + [(f"understood: {w}", "new")
-                                  for w in (res.get("translated_words") or [])[:3]])
+                chat_answer(f"Who will buy *{md(short(ss.get('bprod_shown', prod), 120))}*?",
+                            buyers_answer(res, short(ss.get("bprod_shown", prod), 80),
+                                          registered=False), "biz_res")
+                results_header("Evidence for each buyer", [("ranked by evidence", "good")])
                 export_button([{"rank": b["rank"], "buyer": b["name"],
                                 "related_tenders": b.get("related_tenders"),
                                 "latest_related": (b.get("last_related") or {}).get("year"),
                                 "reason": b["reason"], "next_step": b.get("next_step")}
                                for b in res["suggestions"]], "ihuza_buyers.csv", "exp_biz")
-                if n < 5:
-                    st.caption(f"Only {plural(n, 'buyer')} with clear evidence; no others shown.")
                 buyer_cards(res, "business", res["query_id"], registered=False)
             elif "biz_res" not in ss:
-                empty_state("🏛️", "Buyers for your products will appear here",
-                            "Name the products you supply, then press Find buyers.")
+                empty_state("🏛️", "Ask: who will buy my products?",
+                            "Start typing a product, pick it from the list, then press "
+                            "Find buyers. The answer appears here.")
         else:
             res = fresh("sup_res", sig)
             if res:
-                results_header(f"Public buyers for {res['name']}",
+                chat_answer(f"Which public buyers suit *{md(res['name'])}*?",
+                            buyers_answer(res, res["name"], registered=True), "sup_res")
+                results_header("Evidence for each buyer",
                                [(plural(len(res["suggestions"]), "suggestion"), "good")])
                 export_button([{"rank": b["rank"], "buyer": b["name"],
                                 "past_wins_with_buyer": b.get("past_wins"),
@@ -559,10 +722,8 @@ if PAGE == "opportunities":
         st.pills("Examples", list(PRODUCT_EXAMPLES), key="oex_pick",
                  on_change=fill, args=("oprod", "oex_pick", PRODUCT_EXAMPLES),
                  label_visibility="collapsed")
-        oprod = st.text_area("What products do you supply?", key="oprod", height=96,
-                             max_chars=2000,
-                             placeholder="e.g. maize flour, beans and cooking oil. English, "
-                                         "French or Kinyarwanda.")
+        oprod = product_picker("oprod", "What products do you supply?",
+                               "Start typing a product, e.g. banana, fuel ...", PRODUCT_EXAMPLES)
         ostatus = st.segmented_control("Show", list(OPP_STATUS), default="any", key="ostatus",
                                        format_func=OPP_STATUS.get, width="stretch",
                                        help="Most 2026 tenders in the release already have an "
@@ -581,11 +742,11 @@ if PAGE == "opportunities":
         if res:
             sugg = res["suggestions"]
             n_open = sum(x["status"] != "awarded" for x in sugg)
-            results_header(f"{plural(len(sugg), '2026 tender')} for “{short(oprod, 44)}”",
+            chat_answer(f"Who is buying *{md(short(ss.get('oprod_shown', oprod), 120))}* in 2026?",
+                        tenders_answer(res, short(ss.get("oprod_shown", oprod), 80)), "opp_res")
+            results_header("Tender details",
                            [(f"{n_open} not yet awarded", "new" if n_open else ""),
-                            (f"of {res['n_considered']:,} considered", "")]
-                           + [(f"understood: {w}", "new")
-                              for w in (res.get("translated_words") or [])[:3]])
+                            (f"of {res['n_considered']:,} considered", "")])
             export_button([{"rank": x["rank"], "title": x["title"], "buyer": x["buyer_name"],
                             "published": x["published"], "deadline": x["deadline"],
                             "status": x["status"], "shared_words": ", ".join(x["shared_words"]),
@@ -654,9 +815,8 @@ if PAGE == "suppliers":
             st.pills("Examples", list(NEED_EXAMPLES), key="tex_pick",
                      on_change=fill, args=("ttext", "tex_pick", NEED_EXAMPLES),
                      label_visibility="collapsed")
-            text = st.text_area("What is needed?", height=96, key="ttext", max_chars=20000,
-                                placeholder="e.g. Supply of maize flour, beans and cooking oil "
-                                            "for school feeding")
+            text = product_picker("ttext", "What is needed?",
+                                  "Start typing a product, e.g. CCTV, cement ...", NEED_EXAMPLES)
             buyers = cached_get("/buyers", limit=300)
             bmap = {"": "Any buyer"} | {b["buyer_id"]: b["buyer_name"] for b in buyers}
             bid = st.selectbox("Buyer (optional)", list(bmap), format_func=bmap.get, key="tbuy",
@@ -684,19 +844,19 @@ if PAGE == "suppliers":
         res = fresh("tender_res", sig)
         if not res:
             if "tender_res" not in ss:
-                empty_state("🔎", "Your shortlist will appear here",
-                            "Pick an example, or describe what is needed in a few words, then "
-                            "press Find suppliers.")
+                empty_state("🔎", "Ask: who can supply this?",
+                            "Start typing what is needed, pick it from the list, then press "
+                            "Find suppliers. The answer appears here.")
         else:
             sugg = res["suggestions"]
-            what = short(tender_title if body.get("ocid") else body.get("text", ""), 48)
-            results_header(f"{plural(len(sugg), 'supplier')}" + (f" for “{what}”" if what else ""),
+            what = short(tender_title if body.get("ocid") else
+                         ss.get("ttext_shown") or body.get("text", ""), 80)
+            chat_answer(f"Who can supply *{md(what)}*?", suppliers_answer(res, what), "tender_res")
+            results_header("Evidence and profiles",
                            [(f"Buyer: {res['buyer_name'] or 'any'}", ""),
                             ("All suppliers" if res["mode"] == "standard"
                              else "Emerging suppliers", "good")]
-                           + ([("woman-led only", "wl")] if wl else [])
-                           + [(f"understood: {w}", "new")
-                              for w in (res.get("translated_words") or [])[:3]])
+                           + ([("woman-led only", "wl")] if wl else []))
             export_button([{"rank": x["rank"], "supplier": x["name"],
                             "woman_led": bool(x.get("woman_led")),
                             "related_tenders": x.get("related_tenders"),
