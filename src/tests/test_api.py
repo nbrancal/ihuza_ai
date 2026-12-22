@@ -186,6 +186,33 @@ def test_feedback_roundtrip(client, known_supplier):
     assert after["helpful"] >= 1
 
 
+def test_feedback_on_2026_tender(client):
+    opp = client.post("/match/opportunities", json={"products": "maize flour, beans",
+                                                    "status": "any", "k": 5}).json()
+    top = opp["suggestions"][0]
+    r = client.post("/feedback", json={"kind": "opportunity", "query_id": opp["query_id"],
+                                       "suggested_id": top["ocid"], "rank": 1, "vote": 1})
+    assert r.status_code == 201
+    rows = client.get("/feedback/export", headers=ADMIN).json()
+    assert rows[-1]["kind"] == "opportunity" and rows[-1]["suggested"] == top["title"]
+
+
+def test_old_feedback_table_is_upgraded(tmp_path):
+    import sqlite3
+    from ihuza import db
+    path = tmp_path / "old.db"
+    con = sqlite3.connect(path)
+    con.executescript(db.SCHEMA.replace(",\n                                                'opportunity'", ""))
+    assert "'opportunity'" not in con.execute(
+        "SELECT sql FROM sqlite_master WHERE name = 'feedback'").fetchone()[0]
+    con.execute("INSERT INTO feedback (created_at, kind, query_id, suggested_id, rank, vote, "
+                "model_version) VALUES ('t', 'tender', 'q', 's', 1, 1, 'm')")
+    db.init_runtime(con)
+    db.add_feedback(con, "opportunity", "q2", "ocds-x", 1, -1, None, "m")
+    assert con.execute("SELECT COUNT(*) FROM feedback").fetchone()[0] == 2
+    con.close()
+
+
 def test_feedback_export(client, known_supplier):
     client.post("/feedback", json={"kind": "tender", "query_id": "text:export",
                                    "suggested_id": known_supplier["supplier_id"],

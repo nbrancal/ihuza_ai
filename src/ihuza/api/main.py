@@ -77,7 +77,7 @@ async def lifespan(app: FastAPI):
     state["db"] = Path(os.environ.get("IHUZA_DB", ARTIFACTS / "ihuza.db"))
     state["fdb"] = Path(os.environ.get("IHUZA_FEEDBACK_DB", db.FEEDBACK_DB_PATH))
     with db.connect(state["fdb"]) as con:
-        con.executescript(db.SCHEMA)        # feedback / request-log tables (runtime file)
+        db.init_runtime(con)                # feedback / request-log tables (runtime file)
     yield
     state.clear()
 
@@ -292,7 +292,7 @@ class OpportunityMatch(BaseModel):
 
 
 class Feedback(Strict):
-    kind: Literal["tender", "supplier", "business"]
+    kind: Literal["tender", "supplier", "business", "opportunity"]
     query_id: str = Field(min_length=1, max_length=200)
     suggested_id: str = Field(min_length=1, max_length=200)
     rank: int = Field(ge=1, le=20)

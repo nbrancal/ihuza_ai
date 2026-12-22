@@ -100,12 +100,6 @@ def plural(n: int, word: str) -> str:
     return f"{n} {word}{'' if n == 1 else ('es' if word.endswith(('ch', 'sh', 's')) else 's')}"
 
 
-def highlight(reason: str) -> str:
-    parts = re.split(r"'([^']{1,60})'", reason or "")
-    return "".join(f"<span class='kw'>{esc(p)}</span>" if i % 2 else esc(p)
-                   for i, p in enumerate(parts))
-
-
 def section(title: str, sub: str = ""):
     st.markdown(f"<div class='hz-section'><h2>{esc(title)}</h2>"
                 + (f"<p>{esc(sub)}</p>" if sub else "") + "</div>", unsafe_allow_html=True)
@@ -125,17 +119,6 @@ def kpis(items: list[tuple[str, str, str, str]]):
 def empty_state(icon: str, title: str, text: str):
     st.markdown(f"<div class='hz-empty'><div class='big'>{icon}</div><h3>{esc(title)}</h3>"
                 f"<div>{esc(text)}</div></div>", unsafe_allow_html=True)
-
-
-def card_header(rank: int, name: str, chips: list[tuple[str, str]], reason: str):
-    """Rank, name, evidence chips and the reason. No score or percentage: the ranking score
-    is not a probability, so it is not shown as one."""
-    chip_html = "".join(f"<span class='hz-chip {c}'>{esc(t)}</span>" for t, c in chips)
-    st.markdown(
-        f"<div class='hz-card-top'><div class='hz-rank {'r1' if rank == 1 else ''}'>{rank}</div>"
-        f"<div class='hz-card-main'><div class='hz-name'>{esc(name)}</div>"
-        f"<div class='hz-chips'>{chip_html}</div></div></div>"
-        f"<div class='hz-reason'>{highlight(reason)}</div>", unsafe_allow_html=True)
 
 
 def evidence_list(items: list[dict], with_buyer: bool):
@@ -170,29 +153,23 @@ def send_feedback(kind: str, query_id: str, suggested_id: str, rank: int, vote: 
 def feedback_row(kind: str, query_id: str, suggested_id: str, rank: int):
     voted = ss.get("voted", {}).get((kind, query_id, rank))
     if voted:
-        st.caption(":material/check_circle: Thanks, marked "
-                   + ("helpful" if voted == 1 else "not helpful"))
+        st.caption(":material/thumb_up:" if voted == 1 else ":material/thumb_down:",
+                   help="Thanks, your feedback is saved")
         return
     with st.container(horizontal=True, vertical_alignment="center", gap="small",
                       key=f"fb_{kind}_{query_id}_{rank}"):
-        st.button("Helpful", icon=":material/thumb_up:", type="tertiary",
+        st.button("", icon=":material/thumb_up:", type="tertiary", help="Helpful",
                   key=f"up_{kind}_{query_id}_{rank}", on_click=send_feedback,
                   args=(kind, query_id, suggested_id, rank, 1))
-        st.button("Not helpful", icon=":material/thumb_down:", type="tertiary",
+        st.button("", icon=":material/thumb_down:", type="tertiary", help="Not helpful",
                   key=f"dn_{kind}_{query_id}_{rank}", on_click=send_feedback,
                   args=(kind, query_id, suggested_id, rank, -1))
-        with st.popover("Comment", icon=":material/chat_bubble:", type="tertiary"):
+        with st.popover("", icon=":material/chat_bubble:", type="tertiary",
+                        help="Add a comment"):
             st.text_input("Comment (optional)", max_chars=280,
                           key=f"cm_{kind}_{query_id}_{rank}",
                           placeholder="No names or phone numbers",
                           help="Saved with your Helpful / Not helpful click.")
-
-
-def results_header(title: str, chips: list[tuple[str, str]] = ()):
-    """One summary line above every result list: what was searched and how many matches."""
-    chip_html = "".join(f"<span class='hz-chip {c}'>{esc(t)}</span>" for t, c in chips)
-    st.markdown(f"<div class='hz-results-h'><h3>{esc(title)}</h3>"
-                f"<div class='hz-chips'>{chip_html}</div></div>", unsafe_allow_html=True)
 
 
 def short(text: str, n: int = 60) -> str:
@@ -335,22 +312,44 @@ def _typed(text: str):
     for tok in re.split(r"(\s+)", text):
         yield tok
         if tok.strip():
-            time.sleep(0.022)
+            time.sleep(0.018)
 
 
-def chat_answer(question: str, answer: str, result_key: str):
-    """The request as the user's message, then the ranked answer typed out like a chat
-    reply (once per search; later reruns show it at once)."""
+def chat_results(question: str, intro: str, items: list[dict], outro: str, result_key: str,
+                 export: tuple | None = None):
+    """The request as the user's message, then the answer typed out like a chat reply: an
+    opening line, one paragraph per result with its evidence folded underneath and icon-only
+    feedback buttons, and a closing line. Typed once per search; reruns show it at once.
+
+    items: {"rank", "text", "fold": label, "evidence": callable, "fb": feedback_row args}."""
     with st.chat_message("user", avatar=":material/person:"):
         st.markdown(question)
     with st.chat_message("assistant", avatar=":material/handshake:"):
         tag = f"{result_key}:{(ss.get(result_key) or {}).get('serial')}"
         typed = ss.setdefault("typed", set())
-        if tag in typed:
-            st.markdown(answer)
-        else:
-            st.write_stream(_typed(answer))
-            typed.add(tag)
+        typing = tag not in typed
+
+        def say(text: str):
+            if typing:
+                st.write_stream(_typed(text))
+            else:
+                st.markdown(text)
+
+        say(intro)
+        for it in items:
+            with st.container(key=f"chat_{result_key}_{it['rank']}"):
+                say(it["text"])
+                if it.get("evidence"):
+                    with st.expander(it.get("fold", "Evidence and next step"),
+                                     icon=":material/fact_check:"):
+                        it["evidence"]()
+                if it.get("fb"):
+                    feedback_row(*it["fb"])
+        if outro:
+            say(outro)
+        if export:
+            export_button(*export)
+        typed.add(tag)
 
 
 def understood(res: dict) -> str:
@@ -358,14 +357,30 @@ def understood(res: dict) -> str:
     return f" (I read your words as: {md(', '.join(words))})" if words else ""
 
 
-def buyers_answer(res: dict, what: str, registered: bool) -> str:
+def buyer_evidence(b: dict):
+    if b.get("products"):
+        st.markdown("**Matching product words:** " + ", ".join(md(p) for p in b["products"]))
+    if b.get("last_related"):
+        lr = b["last_related"]
+        st.markdown(f"**Most recent related procurement:** {md(lr['title'])} "
+                    f"({lr.get('date') or lr['year']})")
+    label("Past tenders by this buyer with close wording")
+    evidence_list(b.get("evidence") or [], with_buyer=False)
+    st.markdown(f"<div class='hz-next'><b>Suggested next step.</b> {esc(b['next_step'])} "
+                f"<a href='{UMUCYO}' target='_blank'>Open Umucyo</a></div>",
+                unsafe_allow_html=True)
+
+
+def buyers_chat(res: dict, what: str, kind: str, query_id: str, registered: bool) -> tuple:
     sugg = res["suggestions"]
     if not sugg:
         return (f"I could not find a public buyer with clear evidence for *{md(what)}*. Try "
-                "other words, or pick a product from the list.")
-    head = (f"I found **{plural(len(sugg), 'public buyer')}** for *{md(what)}*{understood(res)}. "
-            "Here they are, strongest evidence first:")
-    lines = []
+                "other words, or pick a product from the list.", [], "")
+    intro = (f"I found **{plural(len(sugg), 'public buyer')}** for *{md(what)}*{understood(res)}. "
+             "Here they are, strongest evidence first:")
+    if registered and res.get("description"):
+        intro = f"From the records: {md(res['description'])}\n\n" + intro
+    items = []
     for b in sugg:
         n = b.get("related_tenders") or 0
         bits = []
@@ -381,48 +396,78 @@ def buyers_answer(res: dict, what: str, registered: bool) -> str:
         ev = (b.get("evidence") or [None])[0]
         if ev:
             bits.append(f"for example “{md(short(ev['title'], 70))}” ({ev['year']})")
-        lines.append(f"{b['rank']}. **{md(b['name'])}**: " + "; ".join(bits) + ".")
-    tail = ("Open a card below for the evidence and the next step. These are suggestions "
-            "from public records; check Umucyo before you bid.")
-    return head + "\n\n" + "\n".join(lines) + "\n\n" + tail
+        items.append({"rank": b["rank"],
+                      "text": f"**{b['rank']}. {md(b['name'])}**: " + "; ".join(bits) + ".",
+                      "evidence": lambda b=b: buyer_evidence(b),
+                      "fb": (kind, query_id, b["buyer_id"], b["rank"])})
+    outro = ("These are suggestions from public records; check Umucyo before you bid. "
+             "A person decides.")
+    return intro, items, outro
 
 
-def tenders_answer(res: dict, what: str) -> str:
+def tender_evidence(x: dict):
+    if x.get("shared_words"):
+        st.markdown("**Shared words:** " + ", ".join(md(w) for w in x["shared_words"]))
+    dates = [f"published {x['published']}" if x.get("published") else "",
+             f"deadline {x['deadline']}" if x.get("deadline") else ""]
+    st.markdown(f"**Buyer:** {md(x['buyer_name'])}  \n**Status:** "
+                f"{STATUS_LABEL.get(x['status'], x['status'])}"
+                + (f" ({', '.join(d for d in dates if d)})" if any(dates) else ""))
+    st.caption(f"Tender reference: {x['ocid']}")
+    st.markdown(f"<div class='hz-next'><b>Next step.</b> Search the tender title on "
+                f"<a href='{UMUCYO}' target='_blank'>Umucyo</a> for the documents, the "
+                f"current status and the deadline.</div>", unsafe_allow_html=True)
+
+
+def tenders_chat(res: dict, what: str) -> tuple:
     sugg = res["suggestions"]
     if not sugg:
         return (f"I found no 2026 tender worded like *{md(what)}*. Try a broader word, or "
-                "another product from the list.")
+                "another product from the list.", [], "")
     n_open = sum(x["status"] != "awarded" for x in sugg)
     n = len(sugg)
     open_txt = ("all of them are already awarded" if n_open == 0 else
                 f"**{n_open}** {'is' if n_open == 1 else 'are'} not yet awarded")
-    head = (f"I found **{plural(n, 'tender')} from 2026** for *{md(what)}*{understood(res)}; "
-            f"{open_txt if n > 1 or n_open else 'it is already awarded'}:")
-    lines = []
+    intro = (f"I found **{plural(n, 'tender')} from 2026** for *{md(what)}*{understood(res)}; "
+             f"{open_txt if n > 1 or n_open else 'it is already awarded'}:")
+    items = []
     for x in sugg:
         status = STATUS_LABEL.get(x["status"], x["status"])
-        dates = ", ".join(v for v in (f"published {x['published']}" if x.get("published") else "",
-                                      f"deadline {x['deadline']}" if x.get("deadline") else "")
-                          if v)
-        lines.append(f"{x['rank']}. **{md(short(x['title'], 80))}**, by {md(x['buyer_name'])}: "
-                     f"{status}" + (f" ({dates})" if dates else "") + ".")
-    tail = ("Search a title on Umucyo for the documents and the latest status. Awarded "
-            "tenders still show who buys your products.")
-    return head + "\n\n" + "\n".join(lines) + "\n\n" + tail
+        dl = f", deadline {x['deadline']}" if x.get("deadline") else ""
+        items.append({"rank": x["rank"],
+                      "text": f"**{x['rank']}. {md(short(x['title'], 90))}**, by "
+                              f"{md(x['buyer_name'])}: {status}{dl}.",
+                      "evidence": lambda x=x: tender_evidence(x),
+                      "fb": ("opportunity", res["query_id"], x["ocid"], x["rank"])})
+    outro = ("Search a title on Umucyo for the documents and the latest status. Awarded "
+             "tenders still show who buys your products.")
+    return intro, items, outro
 
 
-def suppliers_answer(res: dict, what: str) -> str:
+def supplier_evidence(x: dict):
+    if x.get("description"):
+        st.markdown(f"**From the records:** {md(x['description'])}")
+    label("Related past tenders it took part in")
+    evidence_list(x.get("evidence") or [], with_buyer=True)
+    st.caption(f"All tenders: {x['past_wins']} won of {x['past_bids']} taken part in. "
+               "Eligibility, prices and capacity are not checked.")
+    st.markdown("<div class='hz-next'><b>Suggested next step.</b> Check the firm's "
+                f"registration and past contracts on <a href='{UMUCYO}' target='_blank'>"
+                "Umucyo</a> before inviting it.</div>", unsafe_allow_html=True)
+
+
+def suppliers_chat(res: dict, what: str) -> tuple:
     sugg = res["suggestions"]
     if not sugg:
         return (f"I could not find suppliers with a clear record for *{md(what)}*. Try other "
-                "words, or switch off a filter.")
+                "words, or switch off a filter.", [], "")
     who = "emerging suppliers" if res["mode"] != "standard" else "suppliers"
-    head = (f"Here {'is' if len(sugg) == 1 else 'are'} the **{len(sugg)} {who}** with the "
-            f"strongest record for *{md(what)}*"
-            + (f" (buyer: {md(res['buyer_name'])})" if res.get("buyer_name") else "")
-            + f"{understood(res)}:")
+    intro = (f"Here {'is' if len(sugg) == 1 else 'are'} the **{len(sugg)} {who}** with the "
+             f"strongest record for *{md(what)}*"
+             + (f" (buyer: {md(res['buyer_name'])})" if res.get("buyer_name") else "")
+             + f"{understood(res)}:")
     winners = set(res.get("actual_winners") or [])
-    lines = []
+    items = []
     for x in sugg:
         n, w = x.get("related_tenders") or 0, x.get("related_wins") or 0
         bits = [f"took part in {plural(n, 'similar tender')} and won {w}" if n else
@@ -431,16 +476,18 @@ def suppliers_answer(res: dict, what: str) -> str:
             bits.append(f"last active {x['last_active']}")
         tags = (" (woman-led)" if x.get("woman_led") else "") + \
                (" 🏆 the real winner" if x["name"] in winners else "")
-        lines.append(f"{x['rank']}. **{md(x['name'])}**{tags}: " + "; ".join(bits) + ".")
-    tail = ""
+        items.append({"rank": x["rank"],
+                      "text": f"**{x['rank']}. {md(x['name'])}**{tags}: " + "; ".join(bits) + ".",
+                      "evidence": lambda x=x: supplier_evidence(x),
+                      "fb": ("tender", res["query_id"], x["supplier_id"], x["rank"])})
+    outro = ""
     if winners:
         hit = [x for x in sugg if x["name"] in winners]
-        tail = (f"This tender was awarded to {md(', '.join(sorted(winners)))}; "
-                + (f"I ranked it **#{hit[0]['rank']}**. " if hit else
-                   f"it is not in this top {len(sugg)}. "))
-    tail += ("Open a card below for the evidence and profile. Prices, eligibility and "
-             "capacity are not checked; a person decides.")
-    return head + "\n\n" + "\n".join(lines) + "\n\n" + tail
+        outro = (f"This tender was awarded to {md(', '.join(sorted(winners)))}; "
+                 + (f"I ranked it **#{hit[0]['rank']}**. " if hit else
+                    f"it is not in this top {len(sugg)}. "))
+    outro += "Prices, eligibility and capacity are not checked; a person decides."
+    return intro, items, outro
 
 
 # ---------------------------------------------------------------- service status
@@ -498,36 +545,6 @@ if PAGE == "overview":
   </div>
 </div>""", unsafe_allow_html=True)
 
-
-
-def buyer_cards(res: dict, kind: str, query_id: str, registered: bool):
-    for b in res["suggestions"]:
-        chips = []
-        if registered:
-            pw, pb = b.get("past_wins") or 0, b.get("past_bids") or 0
-            chips.append((f"{plural(pw, 'past win')} with this buyer", "good") if pw else
-                         (f"bid {plural(pb, 'time')}, no win yet", "") if pb else
-                         ("✨ new opportunity for this firm", "new"))
-        n = b.get("related_tenders") or 0
-        chips.append((f"{plural(n, 'related tender')} since 2018", "good" if n else ""))
-        if b.get("last_related"):
-            chips.append((f"latest {b['last_related']['year']}", ""))
-        with st.container(key=f"card_n_{kind}{b['rank']}"):
-            card_header(b["rank"], b["name"], chips, b["reason"])
-            with st.expander("Evidence and next step", icon=":material/fact_check:"):
-                if b.get("products"):
-                    st.markdown("**Matching product words:** " + ", ".join(b["products"]))
-                if b.get("last_related"):
-                    lr = b["last_related"]
-                    st.markdown(f"**Most recent related procurement:** {esc(lr['title'])} "
-                                f"({lr.get('date') or lr['year']})")
-                label("Past tenders by this buyer with close wording")
-                evidence_list(b.get("evidence") or [], with_buyer=False)
-                st.markdown(f"<div class='hz-next'><b>Suggested next step.</b> "
-                            f"{esc(b['next_step'])} <a href='{UMUCYO}' target='_blank'>"
-                            f"Open Umucyo</a></div>", unsafe_allow_html=True)
-            feedback_row(kind, query_id, b["buyer_id"], b["rank"])
-    st.caption(res["disclaimer"])
 
 
 # ---------------------------------------------------------------- tab 0: overview
@@ -672,17 +689,15 @@ if PAGE == "buyers":
         if how == "describe":
             res = fresh("biz_res", sig)
             if res:
-                n = len(res["suggestions"])
-                chat_answer(f"Who will buy *{md(short(ss.get('bprod_shown', prod), 120))}*?",
-                            buyers_answer(res, short(ss.get("bprod_shown", prod), 80),
-                                          registered=False), "biz_res")
-                results_header("Evidence for each buyer", [("ranked by evidence", "good")])
-                export_button([{"rank": b["rank"], "buyer": b["name"],
+                what = short(ss.get("bprod_shown", prod), 80)
+                chat_results(f"Who will buy *{md(short(ss.get('bprod_shown', prod), 120))}*?",
+                             *buyers_chat(res, what, "business", res["query_id"], False),
+                             "biz_res",
+                             ([{"rank": b["rank"], "buyer": b["name"],
                                 "related_tenders": b.get("related_tenders"),
                                 "latest_related": (b.get("last_related") or {}).get("year"),
                                 "reason": b["reason"], "next_step": b.get("next_step")}
-                               for b in res["suggestions"]], "ihuza_buyers.csv", "exp_biz")
-                buyer_cards(res, "business", res["query_id"], registered=False)
+                               for b in res["suggestions"]], "ihuza_buyers.csv", "exp_biz"))
             elif "biz_res" not in ss:
                 empty_state("🏛️", "Ask: who will buy my products?",
                             "Start typing a product, pick it from the list, then press "
@@ -690,21 +705,15 @@ if PAGE == "buyers":
         else:
             res = fresh("sup_res", sig)
             if res:
-                chat_answer(f"Which public buyers suit *{md(res['name'])}*?",
-                            buyers_answer(res, res["name"], registered=True), "sup_res")
-                results_header("Evidence for each buyer",
-                               [(plural(len(res["suggestions"]), "suggestion"), "good")])
-                export_button([{"rank": b["rank"], "buyer": b["name"],
+                chat_results(f"Which public buyers suit *{md(res['name'])}*?",
+                             *buyers_chat(res, res["name"], "supplier", res["supplier_id"], True),
+                             "sup_res",
+                             ([{"rank": b["rank"], "buyer": b["name"],
                                 "past_wins_with_buyer": b.get("past_wins"),
                                 "past_bids_with_buyer": b.get("past_bids"),
                                 "related_tenders": b.get("related_tenders"),
                                 "reason": b["reason"], "next_step": b.get("next_step")}
-                               for b in res["suggestions"]], "ihuza_buyers.csv", "exp_sup")
-                if res.get("description"):
-                    st.markdown(f"<div class='hz-about'><span>🏷️</span><div><b>From the "
-                                f"records.</b> {esc(res['description'])}</div></div>",
-                                unsafe_allow_html=True)
-                buyer_cards(res, "supplier", res["supplier_id"], registered=True)
+                               for b in res["suggestions"]], "ihuza_buyers.csv", "exp_sup"))
             elif "sup_res" not in ss:
                 empty_state("🏛️", "Buyers for your firm will appear here",
                             "Search your registered business, pick it, and press Find buyers.")
@@ -740,41 +749,14 @@ if PAGE == "opportunities":
     with right:
         res = fresh("opp_res", osig)
         if res:
-            sugg = res["suggestions"]
-            n_open = sum(x["status"] != "awarded" for x in sugg)
-            chat_answer(f"Who is buying *{md(short(ss.get('oprod_shown', oprod), 120))}* in 2026?",
-                        tenders_answer(res, short(ss.get("oprod_shown", oprod), 80)), "opp_res")
-            results_header("Tender details",
-                           [(f"{n_open} not yet awarded", "new" if n_open else ""),
-                            (f"of {res['n_considered']:,} considered", "")])
-            export_button([{"rank": x["rank"], "title": x["title"], "buyer": x["buyer_name"],
+            what = short(ss.get("oprod_shown", oprod), 80)
+            chat_results(f"Who is buying *{md(short(ss.get('oprod_shown', oprod), 120))}* in 2026?",
+                         *tenders_chat(res, what), "opp_res",
+                         ([{"rank": x["rank"], "title": x["title"], "buyer": x["buyer_name"],
                             "published": x["published"], "deadline": x["deadline"],
                             "status": x["status"], "shared_words": ", ".join(x["shared_words"]),
-                            "ocid": x["ocid"]} for x in sugg],
-                          "ihuza_2026_tenders.csv", "exp_opp")
-            items = []
-            for x in sugg:
-                stc = "good" if x["status"] == "open" else "" if x["status"] == "awarded" else "new"
-                words = "".join(f"<span class='kw'>{esc(w)}</span>" for w in x["shared_words"])
-                dates = " · ".join(v for v in (
-                    f"published {x['published']}" if x.get("published") else "",
-                    f"deadline {x['deadline']}" if x.get("deadline") else "") if v)
-                items.append(
-                    f"<li class='hz-opp'><div class='hz-opp-r'>{x['rank']}</div>"
-                    f"<div class='hz-opp-m'><div class='hz-opp-t'>{esc(x['title'])}</div>"
-                    f"<div class='hz-opp-b'>{esc(x['buyer_name'])}</div>"
-                    f"<div class='hz-chips'><span class='hz-chip {stc}'>"
-                    f"{esc(STATUS_LABEL.get(x['status'], x['status']))}</span>"
-                    + (f"<span class='hz-chip'>{esc(dates)}</span>" if dates else "")
-                    + "</div>"
-                    + (f"<div class='hz-opp-w'>Shared words: {words}</div>" if words else "")
-                    + "</div></li>")
-            st.markdown("<ul class='hz-opps'>" + "".join(items) + "</ul>",
-                        unsafe_allow_html=True)
-            st.markdown(f"<div class='hz-next'><b>Next step.</b> Search the tender title on "
-                        f"<a href='{UMUCYO}' target='_blank'>Umucyo</a> for the documents, "
-                        f"the current status and the deadline.</div>", unsafe_allow_html=True)
-            st.caption(res["disclaimer"])
+                            "ocid": x["ocid"]} for x in res["suggestions"]],
+                          "ihuza_2026_tenders.csv", "exp_opp"))
         elif "opp_res" not in ss:
             empty_state("📣", "2026 tenders for your products will appear here",
                         "Name the products you supply, then press Find 2026 tenders.")
@@ -851,52 +833,15 @@ if PAGE == "suppliers":
             sugg = res["suggestions"]
             what = short(tender_title if body.get("ocid") else
                          ss.get("ttext_shown") or body.get("text", ""), 80)
-            chat_answer(f"Who can supply *{md(what)}*?", suppliers_answer(res, what), "tender_res")
-            results_header("Evidence and profiles",
-                           [(f"Buyer: {res['buyer_name'] or 'any'}", ""),
-                            ("All suppliers" if res["mode"] == "standard"
-                             else "Emerging suppliers", "good")]
-                           + ([("woman-led only", "wl")] if wl else []))
-            export_button([{"rank": x["rank"], "supplier": x["name"],
+            chat_results(f"Who can supply *{md(what)}*?", *suppliers_chat(res, what),
+                         "tender_res",
+                         ([{"rank": x["rank"], "supplier": x["name"],
                             "woman_led": bool(x.get("woman_led")),
                             "related_tenders": x.get("related_tenders"),
                             "related_wins": x.get("related_wins"),
                             "past_wins": x.get("past_wins"), "past_bids": x.get("past_bids"),
                             "last_active": x.get("last_active"), "reason": x["reason"]}
-                           for x in sugg], "ihuza_suppliers.csv", "exp_tender")
-            winners = set(res.get("actual_winners") or [])
-            if winners:
-                hit = [x for x in sugg if x["name"] in winners]
-                names = esc(", ".join(sorted(winners)))
-                if hit:
-                    st.markdown(f"<div class='hz-banner hit'><span class='ic'>🎯</span><div>"
-                                f"<b>Check against the real award:</b> {names} won this tender; "
-                                f"Ihuza ranked it <b>#{hit[0]['rank']}</b>.</div></div>",
-                                unsafe_allow_html=True)
-                else:
-                    st.markdown(f"<div class='hz-banner miss'><span class='ic'>🔍</span><div>"
-                                f"<b>Real winner (for checking):</b> {names}, not in this top "
-                                f"{len(sugg)}.</div></div>", unsafe_allow_html=True)
-            for x in sugg:
-                win = x["name"] in winners
-                with st.container(key=f"card_{'win' if win else 'n'}_t{x['rank']}"):
-                    chips = [("🏆 real winner", "win")] if win else []
-                    if x.get("woman_led"):
-                        chips.append(("woman-led", "wl"))
-                    n, w = x.get("related_tenders") or 0, x.get("related_wins") or 0
-                    chips.append((f"won {w} of {plural(n, 'related tender')}", "good") if n else
-                                 ("no closely related past tender", ""))
-                    chips.append((f"active {x['last_active']}", ""))
-                    card_header(x["rank"], x["name"], chips, x["reason"])
-                    with st.expander("Evidence and profile", icon=":material/fact_check:"):
-                        if x.get("description"):
-                            st.markdown(f"**From the records:** {esc(x['description'])}")
-                        label("Related past tenders it took part in")
-                        evidence_list(x.get("evidence") or [], with_buyer=True)
-                        st.caption(f"All tenders: {x['past_wins']} won of {x['past_bids']} taken "
-                                   f"part in. Eligibility, prices and capacity are not checked.")
-                    feedback_row("tender", res["query_id"], x["supplier_id"], x["rank"])
-            st.caption(res["disclaimer"])
+                           for x in sugg], "ihuza_suppliers.csv", "exp_tender"))
 
 # ---------------------------------------------------------------- tab 3: how it works
 NAMES = {"Popularity (most past wins)": "Most popular firms",

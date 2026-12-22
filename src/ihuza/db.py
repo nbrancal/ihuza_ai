@@ -36,9 +36,10 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS feedback (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at    TEXT NOT NULL,
-    kind          TEXT NOT NULL CHECK (kind IN ('tender', 'supplier', 'business')),
+    kind          TEXT NOT NULL CHECK (kind IN ('tender', 'supplier', 'business',
+                                                'opportunity')),
     query_id      TEXT NOT NULL,          -- tender ocid / free-text hash, or supplier_id
-    suggested_id  TEXT NOT NULL,          -- the supplier_id or buyer_id that was suggested
+    suggested_id  TEXT NOT NULL,          -- the supplier_id, buyer_id or 2026 tender ocid
     rank          INTEGER NOT NULL,
     vote          INTEGER NOT NULL CHECK (vote IN (-1, 1)),
     comment       TEXT,
@@ -66,6 +67,21 @@ def connect(path: Path | None = None):
         con.commit()
     finally:
         con.close()
+
+
+def init_runtime(con) -> None:
+    """Create the feedback and request-log tables, and upgrade an older feedback table
+    whose kind check does not yet allow 'opportunity' (2026 tenders). Rows are kept."""
+    con.executescript(SCHEMA)
+    row = con.execute("SELECT sql FROM sqlite_master WHERE type = 'table' "
+                      "AND name = 'feedback'").fetchone()
+    if row and "'opportunity'" not in row[0]:
+        con.executescript("""
+            ALTER TABLE feedback RENAME TO feedback_old;
+        """ + SCHEMA + """
+            INSERT INTO feedback SELECT * FROM feedback_old;
+            DROP TABLE feedback_old;
+        """)
 
 
 def now() -> str:
@@ -114,7 +130,7 @@ def build_db(path: Path | None = None) -> Path:
     # feedback and logs no longer live in the shipped database: move any old rows out
     if path.exists():
         with connect(FEEDBACK_DB_PATH) as fcon:
-            fcon.executescript(SCHEMA)
+            init_runtime(fcon)
             fcon.execute("ATTACH DATABASE ? AS old", (str(path),))
             for t in ("feedback", "request_log"):
                 try:
@@ -304,14 +320,17 @@ def export_feedback(fcon, ref_path: Path | None = None) -> list[dict]:
                    f.query_id,
                    CASE WHEN f.kind = 'tender' THEN COALESCE(t.title, 'free-text request')
                         WHEN f.kind = 'business' THEN 'business description'
+                        WHEN f.kind = 'opportunity' THEN 'products (2026 tenders)'
                         ELSE s2.display_name END AS query,
                    f.suggested_id,
-                   CASE WHEN f.kind = 'tender' THEN s.display_name ELSE b.buyer_name END
-                        AS suggested
+                   CASE WHEN f.kind = 'tender' THEN s.display_name
+                        WHEN f.kind = 'opportunity' THEN o.title
+                        ELSE b.buyer_name END AS suggested
             FROM feedback f
             LEFT JOIN ref.open_tenders t ON f.kind = 'tender' AND t.ocid = f.query_id
             LEFT JOIN ref.suppliers s   ON f.kind = 'tender' AND s.supplier_id = f.suggested_id
             LEFT JOIN ref.suppliers s2  ON f.kind = 'supplier' AND s2.supplier_id = f.query_id
+            LEFT JOIN ref.open_tenders o ON f.kind = 'opportunity' AND o.ocid = f.suggested_id
             LEFT JOIN ref.buyers b      ON f.kind IN ('supplier', 'business')
                                            AND b.buyer_id = f.suggested_id
             ORDER BY f.id""").fetchall()
