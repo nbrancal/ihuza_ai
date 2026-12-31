@@ -1,3 +1,4 @@
+import os
 import shutil
 from pathlib import Path
 
@@ -5,7 +6,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 ROOT = Path(__file__).resolve().parents[1]
-ARTIFACTS = ROOT / "artifacts"
+# the committed files, or the version in IHUZA_TEST_ARTIFACTS (the weekly update job)
+ARTIFACTS = Path(os.environ.get("IHUZA_TEST_ARTIFACTS", ROOT / "artifacts"))
+os.environ["IHUZA_UPDATES"] = "0"         # tests never go online
+os.environ["IHUZA_ARTIFACTS"] = str(ARTIFACTS)
 ADMIN_TOKEN = "test-admin-token"          # test-only value, set for the test API instance
 ADMIN = {"X-Admin-Token": ADMIN_TOKEN}
 

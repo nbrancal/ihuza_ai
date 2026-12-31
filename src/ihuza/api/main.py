@@ -6,15 +6,15 @@ Endpoints
     GET  /health              service and model status
     GET  /version             model version, data counts and test metrics (from metadata.json)
     GET  /stats/overview      market overview: tenders per year, top buyers, supplier and
-                              2026 tender counts (counts only)
+                              recent tender counts (counts only)
     GET  /suppliers?q=        search registered suppliers by name (individuals not listed)
     GET  /buyers?q=           search buyers by name
-    GET  /tenders/2026?q=     search unseen 2026 goods tenders, with published status
-                              (/tenders/open is the same, kept for older clients)
+    GET  /tenders/recent?q=   search recent goods tenders, with published status
+                              (/tenders/2026 and /tenders/open: same, for older clients)
     POST /match/tender        tender (ocid or free text) -> top-k suppliers with evidence
     POST /match/supplier      registered supplier -> top-k public buyers with evidence
     POST /match/business      business description (no history needed) -> public buyers
-    POST /match/opportunities products a business supplies -> closest 2026 goods tenders
+    POST /match/opportunities products a business supplies -> closest recent goods tenders
     POST /feedback            user marks a suggestion helpful / not helpful
     GET  /feedback/summary    feedback counts (comments only with the admin token)
     GET  /feedback/export     all feedback                       [admin token]
@@ -32,7 +32,9 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import os
+import threading
 import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
@@ -47,6 +49,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ihuza import db
 from ihuza import evidence as ev_mod
+from ihuza import updates
 
 ROOT = Path(__file__).resolve().parents[3]
 ARTIFACTS = Path(os.environ.get("IHUZA_ARTIFACTS", ROOT / "src" / "artifacts"))
@@ -57,28 +60,71 @@ NEXT_STEP = ("Check this buyer's procurement plan and published tenders on the n
              "e-procurement system (Umucyo, umucyo.gov.rw), and register there as a supplier "
              "if you have not.")
 state: dict = {}
+_active = {"n": 0}               # requests being answered now
+log = logging.getLogger("ihuza.api")
+
+
+def load_version(folder: Path) -> dict:
+    """Everything one version of the app needs: the committed files or a weekly update."""
+    # Only ever load our own artifacts: joblib/pickle files can run code when loaded.
+    out = {"folder": folder, "manifest": updates.read_manifest(folder),
+           "model": joblib.load(folder / "ihuza_model.joblib")}
+    evp = folder / "evidence.joblib"
+    out["evidence"] = joblib.load(evp) if evp.exists() else None
+    meta = json.loads((folder / "metadata.json").read_text(encoding="utf-8"))
+    # v3 scorer: blend.joblib on top of the v2 model. IHUZA_SCORER=v2 (or no blend file)
+    # serves v2 alone, with v2's version and figures (metadata "rollback").
+    blp = folder / "blend.joblib"
+    use_blend = blp.exists() and os.environ.get("IHUZA_SCORER", "v3").lower() != "v2"
+    out["model"].blend = joblib.load(blp) if use_blend else None
+    if not use_blend and "rollback" in meta:
+        meta = {**meta, **meta["rollback"]}
+    out["metadata"] = meta
+    out["db"] = Path(os.environ.get("IHUZA_DB", folder / "ihuza.db"))
+    out["t26"] = _tender_profiles(out)
+    return out
+
+
+def first_version() -> dict:
+    """The newest weekly update if there is a sound one, else the committed files."""
+    if updates.enabled():
+        for find in (updates.latest, updates.saved):
+            try:
+                if folder := find():
+                    return load_version(folder)
+            except Exception as e:  # noqa: BLE001  a bad update must not stop the app
+                log.warning("weekly update not used: %s", e)
+    return load_version(ARTIFACTS)
+
+
+def watch_updates(stop: threading.Event) -> None:
+    """Every few hours: get a newer version ready. It is put in use between two requests
+    (limit_and_log), so no request ever mixes two versions."""
+    while not stop.wait(updates.CHECK_HOURS * 3600):
+        folder = updates.latest(have=state["manifest"].get("version"))
+        if folder and folder != state["folder"]:
+            try:
+                state["next"] = load_version(folder)
+            except Exception as e:  # noqa: BLE001
+                log.warning("weekly update not used: %s", e)
+
+
+def switch_if_ready() -> None:
+    if _active["n"] == 0 and "next" in state:
+        state.update(state.pop("next"))
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Only ever load our own artifacts: joblib/pickle files can run code when loaded.
-    state["model"] = joblib.load(ARTIFACTS / "ihuza_model.joblib")
-    evp = ARTIFACTS / "evidence.joblib"
-    state["evidence"] = joblib.load(evp) if evp.exists() else None
-    meta = json.loads((ARTIFACTS / "metadata.json").read_text(encoding="utf-8"))
-    # v3 scorer: blend.joblib on top of the v2 model. IHUZA_SCORER=v2 (or no blend file)
-    # serves v2 alone, with v2's version and figures (metadata "rollback").
-    blp = ARTIFACTS / "blend.joblib"
-    use_blend = blp.exists() and os.environ.get("IHUZA_SCORER", "v3").lower() != "v2"
-    state["model"].blend = joblib.load(blp) if use_blend else None
-    if not use_blend and "rollback" in meta:
-        meta = {**meta, **meta["rollback"]}
-    state["metadata"] = meta
-    state["db"] = Path(os.environ.get("IHUZA_DB", ARTIFACTS / "ihuza.db"))
+    state.update(first_version())
+    stop = threading.Event()
+    if updates.enabled():
+        threading.Thread(target=watch_updates, args=(stop,), daemon=True).start()
     state["fdb"] = Path(os.environ.get("IHUZA_FEEDBACK_DB", db.FEEDBACK_DB_PATH))
     with db.connect(state["fdb"]) as con:
         db.init_runtime(con)                # feedback / request-log tables (runtime file)
     yield
+    stop.set()
     state.clear()
 
 
@@ -121,8 +167,13 @@ async def limit_and_log(request: Request, call_next):
         if len(q) >= limit:
             return JSONResponse({"detail": "too many requests; please wait a minute"}, 429)
         q.append(now)
+    switch_if_ready()
+    _active["n"] += 1
     t0 = time.perf_counter()
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    finally:
+        _active["n"] -= 1
     path = request.url.path
     if "fdb" in state and not path.startswith(("/docs", "/openapi", "/favicon", "/redoc")):
         try:
@@ -140,7 +191,7 @@ class Strict(BaseModel):
 
 
 class TenderQuery(Strict):
-    ocid: str | None = Field(None, max_length=200, description="ID of a 2026 tender")
+    ocid: str | None = Field(None, max_length=200, description="ID of a listed tender")
     text: str | None = Field(None, min_length=3, max_length=20_000,
                              description="Free text: what the buyer needs")
     buyer_id: str | None = Field(None, max_length=200,
@@ -191,7 +242,7 @@ class TenderMatch(BaseModel):
     mode: str
     suggestions: list[SupplierSuggestion]
     actual_winners: list[str] | None = Field(
-        None, description="2026 tenders already awarded: real winner names, for checking only")
+        None, description="tenders already awarded: real winner names, for checking only")
     translated_words: list[str] = []
     model_version: str
     disclaimer: str = DISCLAIMER
@@ -287,7 +338,7 @@ class OpportunityMatch(BaseModel):
     n_considered: int
     translated_words: list[str] = []
     model_version: str
-    disclaimer: str = ("2026 tenders as published in the open-data release; check Umucyo for "
+    disclaimer: str = ("Tenders as published in the open-data release; check Umucyo for "
                        "the current status and full documents before bidding.")
 
 
@@ -341,14 +392,18 @@ def version():
                                            .get("n_tenders", 0) / res[last]["all"]["n_tenders"], 4),
             "evaluation": m.get("evaluation"),
             "data": {"n_tenders": int(len(p.tender_ids)), "n_suppliers": int(len(p.supplier_ids)),
-                     "n_buyers": int(len(p.buyer_ids)), "years": "2018-2025"},
+                     "n_buyers": int(len(p.buyer_ids)), "years": m.get("data_years", "2018-2025")},
+            "data_through": state["manifest"].get("data_through"),
+            "trained_through": m.get("trained_through"),
+            "weekly_check": state["manifest"].get("model_check"),
+            "model_updated": state["manifest"].get("model_updated"),
             "latency": lat, "data_source": SOURCE}
 
 
 @app.get("/stats/overview")
 def stats_overview():
     """Market overview for the dashboard: past goods tenders per year, the busiest buyers,
-    supplier counts and the 2026 tenders by status and month. Counts only."""
+    supplier counts and the recent tenders by status and month. Counts only."""
     with db.connect(state["db"]) as con:
         out = db.overview(con)
     ev = state.get("evidence")
@@ -372,7 +427,8 @@ def buyers(q: str = Query("", max_length=100), limit: int = Query(20, ge=1, le=3
         return db.search_buyers(con, q, limit)
 
 
-@app.get("/tenders/2026")
+@app.get("/tenders/recent")
+@app.get("/tenders/2026", include_in_schema=False)
 @app.get("/tenders/open", include_in_schema=False)
 def tenders_2026(q: str = Query("", max_length=100), limit: int = Query(20, ge=1, le=100)):
     with db.connect(state["db"]) as con:
@@ -405,7 +461,7 @@ def match_tender(body: TenderQuery):
         if body.ocid:
             t = db.get_open_tender(con, body.ocid)
             if t is None:
-                raise HTTPException(404, f"2026 tender '{body.ocid}' not found")
+                raise HTTPException(404, f"tender '{body.ocid}' not found")
             text, query_id = t["text"], body.ocid
             buyer_id, buyer_name = buyer_id or t["buyer_id"], t["buyer_name"]
             if t["winner_ids"]:
@@ -498,33 +554,35 @@ def match_business(body: BusinessQuery):
                          model_version=model_version())
 
 
-def _tenders_2026():
-    """2026 tenders as word profiles, built once per process (about 1,600 short texts)."""
-    if "t26" not in state:
-        from ihuza.load import clean_text
-        with db.connect(state["db"]) as con:
-            rows = db.all_open_tenders(con)
-        X = state["model"].prof.vectorizer.transform(
-            [clean_text(f"{r['title']} {r['text'] or ''}") for r in rows]).tocsr()
-        state["t26"] = (rows, X)
-    return state["t26"]
+def _tender_profiles(version: dict) -> tuple:
+    """The listed tenders and their word profiles, built once per version (about 1,600
+    short texts)."""
+    from ihuza.load import clean_text
+    with db.connect(version["db"]) as con:
+        rows = db.all_open_tenders(con)
+    X = version["model"].prof.vectorizer.transform(
+        [clean_text(f"{r['title']} {r['text'] or ''}") for r in rows]).tocsr()
+    return rows, X
 
 
 @app.post("/match/opportunities", response_model=OpportunityMatch)
 def match_opportunities(body: OpportunityQuery):
-    """For a business: the 2026 goods tenders closest to what it supplies, with the words
+    """For a business: the recent goods tenders closest to what it supplies, with the words
     they share. Same text model as the rest of Ihuza; a tender is shown only if it shares
     enough wording with the request (the evidence threshold used everywhere else)."""
     from ihuza.lexicon import expand
     model = state["model"]
-    rows, X = _tenders_2026()
+    rows, X = state["t26"]
+    # status again: a deadline may have passed since the tenders were loaded
+    rows = [r | {"status": db.tender_status(r | {"winner_ids": r["status"] == "awarded"})}
+            for r in rows]
     q = model.vectorize(body.products, expand=True)
     sims = np.asarray((X @ q.T).todense()).ravel()
     keep = np.flatnonzero(sims >= ev_mod.RELATED_MIN)
     if body.status == "not_awarded":
         keep = np.array([i for i in keep if rows[i]["status"] != "awarded"], dtype=int)
     if not len(keep):
-        raise HTTPException(422, "no 2026 tender is worded close to this description; name the "
+        raise HTTPException(422, "no recent tender is worded close to this description; name the "
                                  "products you supply, e.g. 'maize flour, beans, cooking oil'")
     top = keep[np.argsort(-sims[keep], kind="stable")][: body.k]
     out = []

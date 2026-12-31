@@ -27,7 +27,8 @@ import streamlit as st
 # make src/ importable when run with `streamlit run` and the package is not installed
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from ihuza.dashboard.client import ApiError, IhuzaClient  # noqa: E402
-from ihuza.dashboard.labels import badge, tender_badges, tender_counts, tokens  # noqa: E402
+from ihuza.dashboard.labels import (badge, nice_date, tender_badges,  # noqa: E402
+                                    tender_counts, tokens)
 
 APP = Path(__file__).resolve().parent
 SOURCE = ("Source: Rwanda Public Procurement Authority, Umucyo OCDS open data, "
@@ -262,11 +263,21 @@ def fill(target: str, pick_key: str, examples: dict):
 
 
 # ---------------------------------------------------------------- type-ahead products
-@st.cache_data(show_spinner=False)
+def product_file() -> Path:
+    """products.json of the version in use (a weekly update or the committed one)."""
+    committed = APP.parents[1] / "artifacts" / "products.json"
+    if api.base_url:
+        return committed
+    from ihuza.api.main import state
+    path = state.get("folder", committed.parent) / "products.json"
+    return path if path.exists() else committed
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
 def product_names() -> list[str]:
     """Product names bought in past goods tenders (src/artifacts/products.json, built by
     ihuza.pipeline.make_products), most common first."""
-    path = APP.parents[1] / "artifacts" / "products.json"
+    path = product_file()
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -421,9 +432,9 @@ def tender_evidence(x: dict):
 def tenders_chat(res: dict, what: str) -> tuple:
     sugg = res["suggestions"]
     if not sugg:
-        return (f"I found no 2026 tender worded like *{md(what)}*. Try a broader word, or "
+        return (f"I found no recent tender worded like *{md(what)}*. Try a broader word, or "
                 "another product from the list.", [], "")
-    intro = (f"I found **{plural(len(sugg), 'tender')} from 2026** for *{md(what)}*"
+    intro = (f"I found **{plural(len(sugg), 'recent tender')}** for *{md(what)}*"
              f"{understood(res)}: {tender_counts(sugg)}")
     items = []
     for x in sugg:
@@ -479,7 +490,9 @@ def suppliers_chat(res: dict, what: str) -> tuple:
         hit = [x for x in sugg if x["name"] in winners]
         outro = (f"This tender was awarded to {md(', '.join(sorted(winners)))}; "
                  + (f"I ranked it **#{hit[0]['rank']}**. " if hit else
-                    f"it is not in this top {len(sugg)}. "))
+                    f"it is not in this top {len(sugg)}. ")
+                 + ("The model learns from new awards every week, so this may be one it has "
+                    "already learned from. " if V.get("trained_through") else ""))
     outro += "Prices, eligibility and capacity are not checked; a person decides."
     return intro, items, outro
 
@@ -495,6 +508,7 @@ T25, T25S = V["test_2025"], V.get("test_2025_short") or {}
 APPV = V.get("app_view_2025") or {}
 S2B = V.get("supplier_to_buyer_2025") or {}
 B2B = V.get("business_to_buyer_2025") or {}
+YEARS = DATA["years"].replace("-", "–")
 
 # ---------------------------------------------------------------- sidebar
 LOGO = ("<svg width='34' height='34' viewBox='0 0 38 38' aria-hidden='true'>"
@@ -507,7 +521,7 @@ LAT = V.get("latency") or {}
 
 PAGES = {"overview": ":material/dashboard: Overview",
          "buyers": ":material/storefront: Find buyers",
-         "opportunities": ":material/campaign: 2026 tenders",
+         "opportunities": ":material/campaign: Recent tenders",
          "suppliers": ":material/groups: Find suppliers",
          "model": ":material/insights: Model & method",
          "feedback": ":material/forum: Feedback"}
@@ -519,6 +533,8 @@ with st.sidebar:
     st.markdown("<div class='hz-nav-h'>Menu</div>", unsafe_allow_html=True)
     PAGE = st.radio("Menu", list(PAGES), format_func=PAGES.get, key="page",
                     label_visibility="collapsed")
+    if V.get("data_through"):
+        st.caption(f"Data updated to {nice_date(V['data_through'])}")
 
 # ---------------------------------------------------------------- header (overview only)
 if PAGE == "overview":
@@ -553,7 +569,7 @@ if PAGE == "overview":
     if OV:
         sup, t26 = OV["suppliers"], OV["tenders_2026"]
         awarded = next((x["n"] for x in t26["by_status"] if x["status"] == "awarded"), 0)
-        kpis([(f"{t26['total']:,}", "2026 goods tenders tracked",
+        kpis([(f"{t26['total']:,}", "Recent goods tenders tracked",
                f"{pct(awarded / t26['total'], 0) if t26['total'] else '–'} already awarded", ""),
               (f"{sup['active_recent']:,}", f"Suppliers active since {sup['recent_from']}",
                f"of {sup['total']:,} in the records", "lake"),
@@ -569,15 +585,15 @@ if PAGE == "overview":
             if len(yrs):
                 yrs["year"] = yrs["year"].astype(str)
                 bar_chart(yrs, "year", "n", horizontal=False, cat_title="Year",
-                          val_title="Goods tenders", title="Goods tenders per year, 2018–2025")
+                          val_title="Goods tenders", title=f"Goods tenders per year, {YEARS}")
                 st.caption("The records the model learned from.")
         with c2, st.container(key="chart_months"):
             mon = pd.DataFrame(t26["by_month"])
             if len(mon):
-                mon["label"] = pd.to_datetime(mon["month"]).dt.strftime("%b")
+                mon["label"] = pd.to_datetime(mon["month"]).dt.strftime("%b %y")
                 bar_chart(mon, "label", "n", horizontal=False, cat_title="Month",
                           val_title="Tenders published", sort=list(mon["label"]),
-                          title="2026 goods tenders by month published")
+                          title="Recent goods tenders by month published")
                 st.caption(f"{pd.to_datetime(mon['month'].iloc[-1]):%B %Y} may be incomplete "
                            "in the data release.")
 
@@ -586,33 +602,33 @@ if PAGE == "overview":
             tb = pd.DataFrame(OV["top_buyers"])
             tb["buyer"] = tb["name"].map(lambda x: short(x, 42))
             bar_chart(tb, "buyer", "n_tenders", horizontal=True, labels=True, height=330,
-                      cat_title="Buyer", val_title="Goods tenders 2018–2025",
-                      title="Most active public buyers, 2018–2025")
+                      cat_title="Buyer", val_title=f"Goods tenders {YEARS}",
+                      title=f"Most active public buyers, {YEARS}")
             st.caption("Goods tenders run by each institution.")
         with c4, st.container(key="chart_status"):
             stt = pd.DataFrame(t26["by_status"])
             stt["label"] = stt["status"].map(lambda x: STATUS_LABEL.get(x, x).capitalize())
             bar_chart(stt, "label", "n", horizontal=True, labels=True, height=330,
-                      cat_title="Status", val_title="2026 tenders",
-                      title="Status of 2026 goods tenders")
+                      cat_title="Status", val_title="Recent tenders",
+                      title="Status of recent goods tenders")
             st.caption("As published in the data release; check Umucyo for the latest.")
 
         with st.expander("Table view", icon=":material/table:"):
             t1, t2 = st.columns(2)
             t1.dataframe(pd.DataFrame(OV["top_buyers"]).rename(
-                columns={"name": "Buyer", "n_tenders": "Goods tenders 2018–2025"}),
+                columns={"name": "Buyer", "n_tenders": f"Goods tenders {YEARS}"}),
                 hide_index=True, width="stretch")
             t2.dataframe(pd.DataFrame(t26["top_buyers"]).rename(
-                columns={"name": "Buyer", "n": "2026 tenders"}),
+                columns={"name": "Buyer", "n": "Recent tenders"}),
                 hide_index=True, width="stretch")
 
         st.markdown("<div class='hz-entries'>"
                     "<div class='hz-entry'>"
                     "<b>Supplier looking for buyers?</b><span>Open <i>Find buyers</i> to see who "
-                    "bought products like yours, and <i>2026 tenders</i> to see who is buying "
+                    "bought products like yours, and <i>Recent tenders</i> to see who is buying "
                     "them now.</span></div>"
                     "<div class='hz-entry'><b>Buyer looking for suppliers?</b><span>Open "
-                    "<i>Find suppliers</i>: describe a need, or explore 2026 tenders.</span>"
+                    "<i>Find suppliers</i>: describe a need, or explore recent tenders.</span>"
                     "</div></div>", unsafe_allow_html=True)
 
 # ---------------------------------------------------------------- tab 1: find buyers
@@ -712,12 +728,12 @@ if PAGE == "buyers":
                 empty_state("🏛️", "Buyers for your firm will appear here",
                             "Search your registered business, pick it, and press Find buyers.")
 
-# ---------------------------------------------------------------- 2026 tenders for a business
-OPP_STATUS = {"any": "All 2026 tenders", "not_awarded": "Not yet awarded"}
+# ---------------------------------------------------------------- recent tenders for a business
+OPP_STATUS = {"any": "All recent tenders", "not_awarded": "Not yet awarded"}
 
 if PAGE == "opportunities":
-    section("2026 tenders for your products",
-            "Goods tenders published in 2026 whose wording is closest to what you supply. "
+    section("Recent tenders for your products",
+            "Goods tenders of the last months whose wording is closest to what you supply. "
             "See who is buying now, and check each tender on Umucyo before bidding.")
     left, right = st.columns([5, 7], gap="large")
     with left, st.container(key="panel_opp"):
@@ -729,36 +745,36 @@ if PAGE == "opportunities":
                                "Start typing a product, e.g. banana, fuel ...", PRODUCT_EXAMPLES)
         ostatus = st.segmented_control("Show", list(OPP_STATUS), default="any", key="ostatus",
                                        format_func=OPP_STATUS.get, width="stretch",
-                                       help="Most 2026 tenders in the release already have an "
+                                       help="Many recent tenders in the release already have an "
                                             "award; those still show who buys your products.") \
             or "any"
         ok_ = st.select_slider("Results", [5, 10, 25], value=10, key="ok")
         osig = ("opp", oprod.strip(), ostatus, ok_)
-        if st.button("Find 2026 tenders", type="primary", icon=":material/auto_awesome:",
+        if st.button("Find tenders", type="primary", icon=":material/auto_awesome:",
                      disabled=len(oprod.strip()) < 3, key="ogo", width="stretch"):
             run("opp_res", osig, "/match/opportunities",
                 {"products": oprod.strip(), "status": ostatus, "k": ok_},
-                "Comparing with 2026 tenders ...")
+                "Comparing with recent tenders ...")
 
     with right:
         res = fresh("opp_res", osig)
         if res:
             what = short(ss.get("oprod_shown", oprod), 80)
-            chat_results(f"Who is buying *{md(short(ss.get('oprod_shown', oprod), 120))}* in 2026?",
+            chat_results(f"Who is buying *{md(short(ss.get('oprod_shown', oprod), 120))}* now?",
                          *tenders_chat(res, what), "opp_res",
                          ([{"rank": x["rank"], "title": x["title"], "buyer": x["buyer_name"],
                             "published": x["published"], "deadline": x["deadline"],
                             "status": x["status"], "shared_words": ", ".join(x["shared_words"]),
                             "ocid": x["ocid"]} for x in res["suggestions"]],
-                          "ihuza_2026_tenders.csv", "exp_opp"))
+                          "ihuza_recent_tenders.csv", "exp_opp"))
         elif "opp_res" not in ss:
-            empty_state("📣", "2026 tenders for your products will appear here",
-                        "Name the products you supply, then press Find 2026 tenders.")
+            empty_state("📣", "Recent tenders for your products will appear here",
+                        "Name the products you supply, then press Find tenders.")
 
 # ---------------------------------------------------------------- tab 2: find suppliers
 if PAGE == "suppliers":
     section("Find suppliers for a need",
-            "Describe what is needed, or explore 2026 tenders, and see suppliers with a track "
+            "Describe what is needed, or explore recent tenders, and see suppliers with a track "
             "record in similar tenders.")
     body: dict = {}
     tender_title = ""
@@ -767,21 +783,20 @@ if PAGE == "suppliers":
         src = st.segmented_control(
             "Start from", ["describe", "tender"], default="describe", key="tsrc",
             format_func={"describe": ":material/edit: Describe the need",
-                         "tender": ":material/description: 2026 tenders"}.get,
+                         "tender": ":material/description: Recent tenders"}.get,
             label_visibility="collapsed", width="stretch") or "describe"
         if src == "tender":
-            q = st.text_input("Search 2026 tenders", key="tq", icon=":material/search:",
+            q = st.text_input("Search recent tenders", key="tq", icon=":material/search:",
                               placeholder="Product or buyer: fuel, maize, computers ...")
-            rows = cached_get("/tenders/2026", q=q, limit=50)
+            rows = cached_get("/tenders/recent", q=q, limit=50)
             if not rows:
-                st.info("No 2026 tender matches that search.", icon=":material/search_off:")
+                st.info("No recent tender matches that search.", icon=":material/search_off:")
             else:
                 labels = {r["ocid"]: f"[{STATUS_LABEL.get(r.get('status'), 'status unknown')}] "
                                      f"{r['title'][:90]} — {r['buyer_name'][:45]}" for r in rows}
                 ocid = st.selectbox("Tender", list(labels), format_func=labels.get, key="tsel",
-                                    help="2026 goods tenders, unseen by the model (built on "
-                                         "2018–2025). Status as published in the open-data "
-                                         "release; check Umucyo for the current status. For "
+                                    help="Recent goods tenders. Status as published in the "
+                                         "open-data release; check Umucyo for the current status. For "
                                          "awarded tenders the real winner is shown after "
                                          "matching, so you can check Ihuza.")
                 body = {"ocid": ocid}
@@ -891,6 +906,20 @@ if PAGE == "model":
                    f"the top 5 for {pct(B2B.get('Hit@5'))} of {B2B.get('n', 0):,} short "
                    f"descriptions (buyer-popularity baseline {pct(B2B.get('baseline_Hit@5'))}).")
 
+    wk = V.get("weekly_check")
+    if wk:
+        n5 = {k: wk[k]["new"]["Hit@5"] for k in ("full", "short")}
+        c5 = {k: wk[k]["current"]["Hit@5"] for k in ("full", "short")}
+        st.info(f"**Latest weekly check** (data to {nice_date(V['data_through'])}). On "
+                f"{wk['n_tenders']:,} tenders awarded since {nice_date(wk['cut'])}, unseen by "
+                f"both, the retrained model put the real winner in the top 5 for "
+                f"**{pct(n5['full'])}** (original model {pct(c5['full'])}); for one-line "
+                f"requests {pct(n5['short'])} (original {pct(c5['short'])}). "
+                + ("The retrained model is in use." if V.get("model_updated") else
+                   "It did not pass, so the earlier model stays in use.")
+                + " The figures above are the original 2025 test and do not change.",
+                icon=":material/update:")
+
     res_all, res_short = V.get("test_results") or {}, V.get("test_results_short") or {}
     if res_all:
         c1, c2 = st.columns([1.3, 1])
@@ -940,7 +969,7 @@ if PAGE == "model":
 - History favours established firms; the *Emerging suppliers* view widens the field.
 - Business name, district and capacity are not used for ranking.
 - Only words in English, French and a short Kinyarwanda list are understood.
-- Status of 2026 tenders is as published in the open-data release; check Umucyo for the current status.
+- Status of recent tenders is as published in the open-data release; check Umucyo for the current status.
 - The AI only suggests; a person decides.
 """)
 

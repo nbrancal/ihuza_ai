@@ -189,10 +189,11 @@ def test_tender_with_several_winners_lists_them(client):
 # ---------------------------------------------------------------- 15 metrics single source
 def test_version_is_the_single_metrics_source(client):
     import json
+    import os
     from pathlib import Path
     v = client.get("/version").json()
-    meta = json.loads((Path(__file__).resolve().parents[1] / "artifacts" /
-                       "metadata.json").read_text(encoding="utf-8"))
+    meta = json.loads((Path(os.environ["IHUZA_ARTIFACTS"]) / "metadata.json")
+                      .read_text(encoding="utf-8"))
     last = list(meta["test"]["results"])[-1]
     assert v["test_2025"] == meta["test"]["results"][last]["all"]
     assert v["data"]["n_suppliers"] == meta["n_suppliers"]

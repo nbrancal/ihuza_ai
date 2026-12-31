@@ -1,6 +1,7 @@
 """Tests for the v3 scorer (v2 blended with a logistic regression, ihuza/blend.py) and its
 rollback to v2. Skipped when src/artifacts/blend.joblib has not been built."""
 import json
+import os
 from pathlib import Path
 
 import joblib
@@ -9,7 +10,7 @@ import pytest
 
 from ihuza.blend import FEATS, LAM, Blend, _scale01
 
-ARTIFACTS = Path(__file__).resolve().parents[1] / "artifacts"
+ARTIFACTS = Path(os.environ["IHUZA_ARTIFACTS"])          # set in conftest.py
 needs_blend = pytest.mark.skipif(not (ARTIFACTS / "blend.joblib").exists(),
                                  reason="src/artifacts/blend.joblib missing: run "
                                         "python -m ihuza.pipeline.train_blend")
