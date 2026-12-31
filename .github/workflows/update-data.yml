@@ -1,0 +1,82 @@
+# Weekly update: downloads the newest Umucyo open data, cleans it, retrains the model, tests
+# it against the committed one, and publishes the result as a release. The live app loads the
+# release by itself within a few hours; nothing is committed to the repository.
+#
+# Raw data exists only on the temporary machine and is gone when the job ends. If any step
+# fails, nothing is published and the app keeps the version it has.
+# Can also be started by hand: Actions > update-data > Run workflow.
+name: update-data
+
+on:
+  schedule:
+    - cron: "23 3 * * 1"        # Mondays 03:23 UTC = 05:23 in Kigali
+  workflow_dispatch:
+
+permissions:
+  contents: write               # needed to create the release
+
+concurrency: update-data
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      PYTHONPATH: ${{ github.workspace }}/src
+      PYTHONUNBUFFERED: "1"
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: data-${{ github.run_id }}-${{ github.run_attempt }}
+      HOME_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download
+      REL: src/data/weekly/release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-deploy.txt
+      - name: Install
+        run: pip install -r requirements-deploy.txt pytest
+
+      - name: Get the version now in the app
+        env:
+          IHUZA_UPDATES_URL: ${{ env.HOME_URL }}/data-latest/manifest.json
+        run: |
+          python -c "from ihuza import updates; print(updates.latest() or 'src/artifacts')" | tee current.txt
+
+      - name: Download from Umucyo
+        run: python -m ihuza.pipeline.fetch_umucyo
+
+      - name: Clean, retrain and test
+        id: build
+        run: |
+          code=0
+          python -m ihuza.pipeline.update_model --current "$(cat current.txt)" \
+            --base-url "$HOME_URL/$TAG/" || code=$?
+          if [ "$code" = 3 ]; then
+            echo "Umucyo has published nothing new since the last update." >> "$GITHUB_STEP_SUMMARY"
+            echo "new=no" >> "$GITHUB_OUTPUT"
+          elif [ "$code" = 0 ]; then
+            cat "$REL/summary.md" >> "$GITHUB_STEP_SUMMARY"
+            echo "new=yes" >> "$GITHUB_OUTPUT"
+          else
+            exit "$code"
+          fi
+
+      - name: Run the app's tests on the new version
+        if: steps.build.outputs.new == 'yes'
+        env:
+          IHUZA_TEST_ARTIFACTS: ${{ github.workspace }}/src/data/weekly/release
+        run: python -m pytest -q
+
+      - name: Publish
+        if: steps.build.outputs.new == 'yes'
+        run: |
+          gh release create "$TAG" "$REL"/*.joblib "$REL"/*.json "$REL/ihuza.db" \
+            --title "Data update $(date -u +%F)" --notes-file "$REL/summary.md" --latest=false
+          gh release view data-latest >/dev/null 2>&1 || gh release create data-latest \
+            --title "Current data update" --latest=false \
+            --notes "Points the app at the data update in use. Do not delete."
+          # last step on purpose: the app sees the new version only when all files are there
+          gh release upload data-latest "$REL/manifest.json" --clobber

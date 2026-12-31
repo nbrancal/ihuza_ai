@@ -128,7 +128,7 @@ python -m ihuza.pipeline.build_evidence        # evidence index for the explanat
 python -m ihuza.pipeline.evaluate_extended     # intervals, leakage, cold start, 2026 (~1 min)
 streamlit run src/ihuza/dashboard/streamlit_app.py      # dashboard at http://localhost:8501
 uvicorn ihuza.api.main:app --reload           # API docs at http://127.0.0.1:8000/docs
-python -m pytest -q                     # 108 tests
+python -m pytest -q                     # 137 tests
 ```
 
 The dashboard runs the API in the same process. To call a separate API set
@@ -139,11 +139,11 @@ The dashboard runs the API in the same process. To call a separate API set
 | Endpoint | What it does |
 |---|---|
 | `GET /health`, `GET /version` | Status; model version, data counts, every published metric, measured latency |
-| `GET /stats/overview` | Market overview: past tenders per year, busiest buyers, supplier counts, 2026 tenders by status and month (counts only) |
+| `GET /stats/overview` | Market overview: past tenders per year, busiest buyers, supplier counts, recent tenders by status and month (counts only) |
 | `GET /suppliers?q=`, `GET /buyers?q=` | Search registered companies (likely individuals are not listed) and buyers |
-| `GET /tenders/2026?q=` | 2026 goods tenders with their published status (`/tenders/open` kept as an alias) |
+| `GET /tenders/recent?q=` | Recent goods tenders with their published status (`/tenders/2026` and `/tenders/open` kept as aliases) |
 | `POST /match/business` | Business description -> up to 5 buyers with evidence and a next step |
-| `POST /match/opportunities` | Products a business supplies -> the closest 2026 goods tenders, with shared words and published status; `status=not_awarded` filter |
+| `POST /match/opportunities` | Products a business supplies -> the closest recent goods tenders, with shared words and published status; `status=not_awarded` filter |
 | `POST /match/supplier` | Registered supplier -> buyers with its history and evidence |
 | `POST /match/tender` | Tender (`ocid` or `text`) -> suppliers with evidence; `mode`, `woman_led_only` |
 | `POST /feedback`, `GET /feedback/summary` | Helpful / not helpful; counts are public, comments admin-only |
@@ -166,6 +166,10 @@ POST /match/business
 - Only the project's own `.joblib` files are loaded (pickle files can run code).
 - Human oversight: suggestions only; no automatic decision, and no chance of winning is shown.
 - CI: `.github/workflows/tests.yml` runs all tests on every push.
+- **Weekly update:** `.github/workflows/update-data.yml` downloads new Umucyo data every Monday,
+  retrains the model and publishes it only if it passes the checks
+  ([docs/weekly_update.md](docs/weekly_update.md)). The results in this file belong to the
+  committed model.
 
 ## 8. Deployment
 
