@@ -52,7 +52,7 @@ Source: Rwanda Public Procurement Authority, Umucyo OCDS open data, CC BY-NC-SA 
 (https://data.open-contracting.org/en/publication/145). Non-commercial use; the derived model
 and data in this Space are shared under the same licence.
 
-Code and full documentation: https://github.com/Umumasayii/ihuza_ai
+Code and full documentation: https://github.com/nbrancal/ihuza_ai
 """
 
 

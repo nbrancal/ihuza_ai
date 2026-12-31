@@ -772,7 +772,7 @@ def build():
                      ["Prices, quality and capacity not judged", "Out of scope; the officer "
                                                                  "decides"]],
                     [8.2 * cm, 8.8 * cm]),
-              P("Repository: https://github.com/Umumasayii/ihuza_ai. " + SOURCE, "small")]
+              P("Repository: https://github.com/nbrancal/ihuza_ai. " + SOURCE, "small")]
 
     doc = SimpleDocTemplate(str(OUT), pagesize=A4, leftMargin=2 * cm, rightMargin=2 * cm,
                             topMargin=1.9 * cm, bottomMargin=1.8 * cm,

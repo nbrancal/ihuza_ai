@@ -21,7 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 STORE = ROOT / "src" / "data" / "runtime" / "releases"
-REPO_RELEASES = "https://github.com/Umumasayii/ihuza_ai/releases/download/"
+REPO_RELEASES = "https://github.com/nbrancal/ihuza_ai/releases/download/"
 MANIFEST_URL = REPO_RELEASES + "data-latest/manifest.json"
 SCHEMA = 1        # raise it when the code can no longer read older files (and the reverse)
 CHECK_HOURS = 6

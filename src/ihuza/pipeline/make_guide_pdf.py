@@ -151,7 +151,7 @@ def build():
            P("Background, data, variables, feature engineering, model, results, "
              "how the system works, how to use it, and the project journey", "meta"),
            Spacer(1, 0.7 * cm),
-           P("Niyobyose Brancal (GitHub: Umumasayii)<br/>"
+           P("Niyobyose Brancal (GitHub: nbrancal)<br/>"
              "PACE Advanced Applied AI<br/>"
              "Government of Rwanda \"AI for Public Good Challenge\", use case #13 (MINICOM)",
              "meta"),
@@ -1131,7 +1131,7 @@ def build():
            table([["Term", "Meaning"]] + [[f"<b>{a}</b>", c] for a, c in gl],
                  [3.6 * cm, 13.4 * cm]),
            Spacer(1, 10),
-           P("Repository: https://github.com/Umumasayii/ihuza_ai. " + SOURCE, "small")]
+           P("Repository: https://github.com/nbrancal/ihuza_ai. " + SOURCE, "small")]
 
     doc = GuideDoc(str(OUT), pagesize=A4, leftMargin=2 * cm, rightMargin=2 * cm,
                    topMargin=1.9 * cm, bottomMargin=1.8 * cm,
