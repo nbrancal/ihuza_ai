@@ -55,8 +55,8 @@ def general_words(names: list[str]) -> list[str]:
     return [w.capitalize() for w in keep]
 
 
-def build() -> list[str]:
-    items = pd.read_parquet(ITEMS, columns=["ocid", "title"]).dropna()
+def build(path: Path = ITEMS) -> list[str]:
+    items = pd.read_parquet(path, columns=["ocid", "title"]).dropna()
     items["name"] = items.title.map(clean)
     items = items.dropna(subset=["name"])
     # one spelling per product, case-insensitive

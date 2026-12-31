@@ -15,6 +15,7 @@ Run the whole data phase with:  python -m ihuza.pipeline.build_data
 """
 from __future__ import annotations
 
+import os
 import re
 import tarfile
 from pathlib import Path
@@ -22,9 +23,11 @@ from pathlib import Path
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[2]
-RAW = ROOT / "src" / "data" / "raw"
+# IHUZA_DATA points the weekly update at its own folder, so the original data is untouched
+DATA = Path(os.environ.get("IHUZA_DATA", ROOT / "src" / "data"))
+RAW = DATA / "raw"
 CSV_DIR = RAW / "full"
-OUT = ROOT / "src" / "data" / "processed"
+OUT = DATA / "processed"
 
 CATEGORY = "goods"
 YEARS = range(2018, 2026)     # 2018-2025; 2026 is incomplete

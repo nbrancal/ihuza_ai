@@ -40,11 +40,14 @@ def short_text(text: str) -> str:
     return text.split(" | ")[0]
 
 
-def make_eval_set(prof: Profiles, year: int, only: set | None = None,
+def make_eval_set(prof: Profiles, year: int | None, only: set | None = None,
                   short: bool = False) -> EvalSet:
+    """Awarded tenders of `year` (None = any year), limited to the ocids in `only`."""
     t = read_table("tenders")
     w = read_table("winners")
-    t = t[(t.year == year) & t.ocid.isin(set(w.ocid))]
+    t = t[t.ocid.isin(set(w.ocid))]
+    if year is not None:
+        t = t[t.year == year]
     if only is not None:
         t = t[t.ocid.isin(only)]
     t = t.reset_index(drop=True)
@@ -85,7 +88,7 @@ def _on_topic(prof: Profiles, ocids: np.ndarray):
 def off_category_at_k(score: np.ndarray, es: EvalSet, k: int = 5) -> float:
     """Share of top-k suggestions with no past bid or win in any of the tender's real product
     families (tenders with item codes only). This is the 'pharmacy for computers' error."""
-    if es.on_topic is None:
+    if es.on_topic is None or not es.has_codes.any():
         return float("nan")
     rows = np.flatnonzero(es.has_codes)
     top = np.argsort(-score[rows], axis=1)[:, :k]

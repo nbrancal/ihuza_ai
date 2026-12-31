@@ -298,9 +298,13 @@ def plan_weights(bid: pd.DataFrame, tenders: pd.DataFrame) -> np.ndarray:
     return (1.0 / k).to_numpy()
 
 
-def build_profiles(cutoff_year: int = TEST_YEAR - 1) -> Profiles:
-    t = read_table("tenders")
-    t = t[t.year <= cutoff_year].reset_index(drop=True)
+def build_profiles(cutoff_year: int = TEST_YEAR - 1,
+                   tenders: pd.DataFrame | None = None) -> Profiles:
+    """Profiles from tenders up to cutoff_year, or from exactly `tenders` when given."""
+    if tenders is None:
+        t = read_table("tenders")
+        tenders = t[t.year <= cutoff_year]
+    t = tenders.reset_index(drop=True)
     win, bid = read_table("winners"), read_table("bidders")
     win, bid = win[win.ocid.isin(t.ocid)], bid[bid.ocid.isin(t.ocid)]
     tid = t.ocid.to_numpy()

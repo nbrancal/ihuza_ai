@@ -57,12 +57,15 @@ def request_texts(es, texts: pd.Series, short: bool) -> np.ndarray:
     return (t.map(short_text) if short else t).to_numpy()
 
 
-def train(texts: pd.Series, bidders: pd.DataFrame):
-    prof = get_profiles(2022)
+def train(texts: pd.Series, bidders: pd.DataFrame, prof=None, year: int | None = 2023,
+          only: set | None = None):
+    """Fit on the awarded tenders of `year` (or the ocids in `only`), which `prof` must not
+    contain. Default: 2023 tenders, profiles 2018-2022."""
+    prof = prof or get_profiles(2022)
     tmp = Blend(None, *build_bm25(prof, texts, bidders))
     Xs, ys = [], []
     for short in (False, True):
-        es = make_eval_set(prof, 2023, short=short)
+        es = make_eval_set(prof, year, only=only, short=short)
         tx = request_texts(es, texts, short)
         Q = prof.vectorizer.transform(tx).tocsr()
         F = tmp.learned_features(prof, Q, tx, es.features)
@@ -93,7 +96,7 @@ def metrics(score, keep, es) -> tuple[dict, pd.DataFrame]:
     ranks = pair_ranks(score, es.pairs)
     p = es.pairs
     res = {"all": metrics_from_ranks(ranks, p)}
-    if es.on_topic is not None:
+    if es.on_topic is not None and es.has_codes.any():
         res["all"]["off_category@5"] = off_category_at_k(score, es)
         rows = np.flatnonzero(es.has_codes)
         top = np.argsort(-score[rows], axis=1)[:, :5]

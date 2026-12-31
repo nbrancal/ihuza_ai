@@ -1,6 +1,7 @@
 # Raw and processed data: CC BY-NC-SA 4.0, never commit
 src/data/raw/
 src/data/processed/
+src/data/weekly/
 *.tar.gz
 *.parquet
 *.joblib

@@ -89,7 +89,13 @@ def now() -> str:
 
 
 # ---------------------------------------------------------------- build
-def build_db(path: Path | None = None) -> Path:
+TENDER_COLS = ("tender_description", "tender_tenderPeriod_startDate",
+               "tender_tenderPeriod_endDate", "tender_status")
+
+
+def build_db(path: Path | None = None, tenders: pd.DataFrame | None = None) -> Path:
+    """tenders: the goods tenders to list in the app (load_tenders output with TENDER_COLS);
+    default: every tender of OPEN_YEAR."""
     from ihuza.load import CSV_DIR, load_tenders, read_table
 
     path = Path(path or DB_PATH)
@@ -103,10 +109,10 @@ def build_db(path: Path | None = None) -> Path:
     person = ~sup.is_company.astype(bool)
     sup.loc[person, "display_name"] = WITHHELD
     sup.loc[person, "clean_name"] = ""
-    print(f"  loading {OPEN_YEAR} goods tenders from raw data ...")
-    op = load_tenders(years=[OPEN_YEAR],
-                      extra_cols=("tender_description", "tender_tenderPeriod_startDate",
-                                  "tender_tenderPeriod_endDate", "tender_status"))
+    if tenders is None:
+        print(f"  loading {OPEN_YEAR} goods tenders from raw data ...")
+        tenders = load_tenders(years=[OPEN_YEAR], extra_cols=TENDER_COLS)
+    op = tenders
     op = op[op.text.str.len() > 0].rename(columns={
         "tender_description": "title", "tender_tenderPeriod_startDate": "start_date",
         "tender_tenderPeriod_endDate": "end_date"})
@@ -142,7 +148,7 @@ def build_db(path: Path | None = None) -> Path:
         path.unlink()
     tmp.rename(path)
     print(f"  {len(sup):,} suppliers ({int(person.sum())} names withheld), {len(buy):,} buyers, "
-          f"{len(op):,} {OPEN_YEAR} tenders ({(op.winner_ids != '').sum():,} awarded) -> {path}")
+          f"{len(op):,} listed tenders ({(op.winner_ids != '').sum():,} awarded) -> {path}")
     return path
 
 
@@ -171,7 +177,7 @@ def get_names(con, supplier_ids: list[str]) -> dict:
 
 
 def tender_status(row: dict, today: str | None = None) -> str:
-    """Plain status of a 2026 tender as published in the data release. 'open' only when the
+    """Plain status of a tender as published in the data release. 'open' only when the
     release lists it as active AND its bid deadline has not passed."""
     today = today or datetime.now(timezone.utc).strftime("%Y-%m-%d")
     if row.get("winner_ids"):
@@ -246,7 +252,7 @@ def overview(con, recent_from: int = 2024, top: int = 10) -> dict:
 
 
 def all_open_tenders(con) -> list[dict]:
-    """Every 2026 goods tender with its text and published status (for matching)."""
+    """Every listed goods tender with its text and published status (for matching)."""
     out = []
     for r in con.execute("SELECT ocid, start_date, end_date, tender_status, buyer_id, "
                          "buyer_name, title, text, winner_ids FROM open_tenders"):
@@ -258,7 +264,7 @@ def all_open_tenders(con) -> list[dict]:
 
 
 def search_open_tenders(con, q: str = "", limit: int = 20) -> list[dict]:
-    """2026 goods tenders matching q, with their published status (see tender_status)."""
+    """Listed goods tenders matching q, with their published status (see tender_status)."""
     like = f"%{q.strip().lower()}%"
     try:
         rows = con.execute(
