@@ -22,6 +22,20 @@ baseFontSize = 15
 headingFontWeights = [800, 700, 700, 600, 600, 600]
 chartCategoricalColors = ["#0E7C5A", "#0A6FA8", "#E3A008", "#B4472E", "#6B5CA5"]
 
+# Label colours in the chat answers (meanings: src/ihuza/dashboard/labels.py)
+greenBackgroundColor = "#D5EEDF"
+greenTextColor = "#0B5E45"
+orangeBackgroundColor = "#FFE2B8"
+orangeTextColor = "#7A3E00"
+redBackgroundColor = "#FBDCD5"
+redTextColor = "#96301A"
+blueBackgroundColor = "#D7EAF6"
+blueTextColor = "#085A8A"
+violetBackgroundColor = "#E6E1F6"
+violetTextColor = "#54458C"
+grayBackgroundColor = "#E7EBE6"
+grayTextColor = "#4A5F59"
+
 [theme.sidebar]
 backgroundColor = "#0F2B26"
 secondaryBackgroundColor = "#173A33"

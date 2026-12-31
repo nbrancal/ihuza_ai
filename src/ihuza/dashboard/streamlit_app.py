@@ -27,6 +27,7 @@ import streamlit as st
 # make src/ importable when run with `streamlit run` and the package is not installed
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from ihuza.dashboard.client import ApiError, IhuzaClient  # noqa: E402
+from ihuza.dashboard.labels import badge, tender_badges, tender_counts, tokens  # noqa: E402
 
 APP = Path(__file__).resolve().parent
 SOURCE = ("Source: Rwanda Public Procurement Authority, Umucyo OCDS open data, "
@@ -131,7 +132,8 @@ def evidence_list(items: list[dict], with_buyer: bool):
         if with_buyer and e.get("buyer"):
             extra.append(esc(e["buyer"]))
         if e.get("outcome"):
-            extra.append(esc(e["outcome"]))
+            extra.append(f"<span class='hz-chip {'good' if e['outcome'] == 'won' else ''}'>"
+                         f"{esc(e['outcome'])}</span>")
         rows.append(f"<li><span class='y'>{e['year']}</span><div>{esc(e['title'])}"
                     + (f"<div class='o'>{' · '.join(extra)}</div>" if extra else "")
                     + "</div></li>")
@@ -309,7 +311,7 @@ def md(text) -> str:
 
 
 def _typed(text: str):
-    for tok in re.split(r"(\s+)", text):
+    for tok in tokens(text):
         yield tok
         if tok.strip():
             time.sleep(0.018)
@@ -386,13 +388,13 @@ def buyers_chat(res: dict, what: str, kind: str, query_id: str, registered: bool
         bits = []
         if registered:
             pw, pb = b.get("past_wins") or 0, b.get("past_bids") or 0
-            bits.append(f"you won {plural(pw, 'tender')} there before" if pw else
-                        f"you bid there {plural(pb, 'time')} without a win yet" if pb else
-                        "a new buyer for you")
+            bits.append(badge("green", f"you won {plural(pw, 'tender')} here", "emoji_events") if pw else
+                        badge("orange", f"you bid {plural(pb, 'time')}, no win yet") if pb else
+                        badge("violet", "new buyer for you"))
         if n:
             last = (b.get("last_related") or {}).get("year")
-            bits.append(f"ran {plural(n, 'related tender')} since 2018"
-                        + (f", most recently in {last}" if last else ""))
+            bits.append("ran " + badge("green", plural(n, "related tender")) + " since 2018"
+                        + (", most recently in " + badge("blue", last) if last else ""))
         ev = (b.get("evidence") or [None])[0]
         if ev:
             bits.append(f"for example “{md(short(ev['title'], 70))}” ({ev['year']})")
@@ -408,11 +410,8 @@ def buyers_chat(res: dict, what: str, kind: str, query_id: str, registered: bool
 def tender_evidence(x: dict):
     if x.get("shared_words"):
         st.markdown("**Shared words:** " + ", ".join(md(w) for w in x["shared_words"]))
-    dates = [f"published {x['published']}" if x.get("published") else "",
-             f"deadline {x['deadline']}" if x.get("deadline") else ""]
     st.markdown(f"**Buyer:** {md(x['buyer_name'])}  \n**Status:** "
-                f"{STATUS_LABEL.get(x['status'], x['status'])}"
-                + (f" ({', '.join(d for d in dates if d)})" if any(dates) else ""))
+                f"{STATUS_LABEL.get(x['status'], x['status'])}")
     st.caption(f"Tender reference: {x['ocid']}")
     st.markdown(f"<div class='hz-next'><b>Next step.</b> Search the tender title on "
                 f"<a href='{UMUCYO}' target='_blank'>Umucyo</a> for the documents, the "
@@ -424,19 +423,13 @@ def tenders_chat(res: dict, what: str) -> tuple:
     if not sugg:
         return (f"I found no 2026 tender worded like *{md(what)}*. Try a broader word, or "
                 "another product from the list.", [], "")
-    n_open = sum(x["status"] != "awarded" for x in sugg)
-    n = len(sugg)
-    open_txt = ("all of them are already awarded" if n_open == 0 else
-                f"**{n_open}** {'is' if n_open == 1 else 'are'} not yet awarded")
-    intro = (f"I found **{plural(n, 'tender')} from 2026** for *{md(what)}*{understood(res)}; "
-             f"{open_txt if n > 1 or n_open else 'it is already awarded'}:")
+    intro = (f"I found **{plural(len(sugg), 'tender')} from 2026** for *{md(what)}*"
+             f"{understood(res)}: {tender_counts(sugg)}")
     items = []
     for x in sugg:
-        status = STATUS_LABEL.get(x["status"], x["status"])
-        dl = f", deadline {x['deadline']}" if x.get("deadline") else ""
         items.append({"rank": x["rank"],
                       "text": f"**{x['rank']}. {md(short(x['title'], 90))}**, by "
-                              f"{md(x['buyer_name'])}: {status}{dl}.",
+                              f"{md(x['buyer_name'])}  \n{tender_badges(x)}",
                       "evidence": lambda x=x: tender_evidence(x),
                       "fb": ("opportunity", res["query_id"], x["ocid"], x["rank"])})
     outro = ("Search a title on Umucyo for the documents and the latest status. Awarded "
@@ -470,12 +463,13 @@ def suppliers_chat(res: dict, what: str) -> tuple:
     items = []
     for x in sugg:
         n, w = x.get("related_tenders") or 0, x.get("related_wins") or 0
-        bits = [f"took part in {plural(n, 'similar tender')} and won {w}" if n else
+        bits = [f"took part in {plural(n, 'similar tender')} and "
+                + badge("green" if w else "gray", f"won {w}", "emoji_events") if n else
                 "no closely related past tender, but it works in this product area"]
         if x.get("last_active"):
-            bits.append(f"last active {x['last_active']}")
-        tags = (" (woman-led)" if x.get("woman_led") else "") + \
-               (" 🏆 the real winner" if x["name"] in winners else "")
+            bits.append("last active " + badge("blue", x["last_active"]))
+        tags = (" " + badge("violet", "woman-led") if x.get("woman_led") else "") + \
+               (" " + badge("orange", "the real winner", "trophy") if x["name"] in winners else "")
         items.append({"rank": x["rank"],
                       "text": f"**{x['rank']}. {md(x['name'])}**{tags}: " + "; ".join(bits) + ".",
                       "evidence": lambda x=x: supplier_evidence(x),

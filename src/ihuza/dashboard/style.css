@@ -427,3 +427,6 @@ section[data-testid="stSidebar"] .stRadio { width: 100%; }
 /* export button sits quietly under the results summary */
 [class*="st-key-exp_"] button { min-height: 30px; font-size: 13px; font-weight: 600;
   color: var(--green-2); padding: 0 6px; }
+
+/* ---------- coloured key facts in the chat answers (meanings: labels.py) ---------- */
+[data-testid="stChatMessage"] .stMarkdownBadge { font-weight: 700; vertical-align: baseline; }
