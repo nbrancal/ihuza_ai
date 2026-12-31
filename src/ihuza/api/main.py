@@ -313,8 +313,10 @@ class BusinessMatch(BaseModel):
 class OpportunityQuery(Strict):
     products: str = Field(min_length=3, max_length=2_000,
                           description="What the business supplies, e.g. 'maize flour, beans'")
-    status: Literal["any", "not_awarded"] = Field(
-        "any", description="'not_awarded' hides tenders that already have a published award")
+    status: Literal["any", "open", "not_awarded"] = Field(
+        "any", description="'open' keeps tenders whose deadline has not passed, closest "
+                           "deadline first; 'not_awarded' hides tenders that already have a "
+                           "published award")
     k: int = Field(10, ge=1, le=25)
 
 
@@ -336,6 +338,7 @@ class OpportunityMatch(BaseModel):
     query_id: str
     suggestions: list[Opportunity]
     n_considered: int
+    n_related: int = Field(0, description="Tenders close to the request, whatever their status")
     translated_words: list[str] = []
     model_version: str
     disclaimer: str = ("Tenders as published in the open-data release; check Umucyo for "
@@ -579,12 +582,18 @@ def match_opportunities(body: OpportunityQuery):
     q = model.vectorize(body.products, expand=True)
     sims = np.asarray((X @ q.T).todense()).ravel()
     keep = np.flatnonzero(sims >= ev_mod.RELATED_MIN)
+    n_related = len(keep)
     if body.status == "not_awarded":
         keep = np.array([i for i in keep if rows[i]["status"] != "awarded"], dtype=int)
-    if not len(keep):
+    elif body.status == "open":
+        keep = np.array([i for i in keep if rows[i]["status"] == "open"], dtype=int)
+    # related tenders exist but none is open: an empty list, so the user can be told so
+    if not len(keep) and not (body.status == "open" and n_related):
         raise HTTPException(422, "no recent tender is worded close to this description; name the "
                                  "products you supply, e.g. 'maize flour, beans, cooking oil'")
     top = keep[np.argsort(-sims[keep], kind="stable")][: body.k]
+    if body.status == "open":          # the closest matches, the most urgent first
+        top = sorted(top, key=lambda i: rows[i]["end_date"])
     out = []
     for n, i in enumerate(top, 1):
         r = rows[i]
@@ -597,7 +606,8 @@ def match_opportunities(body: OpportunityQuery):
                                similarity=round(float(sims[i]), 4)))
     return OpportunityMatch(
         query_id="opp:" + hashlib.sha1(body.products.encode()).hexdigest()[:12],
-        suggestions=out, n_considered=len(rows), translated_words=expand(body.products)[1],
+        suggestions=out, n_considered=len(rows), n_related=n_related,
+        translated_words=expand(body.products)[1],
         model_version=model_version())
 
 

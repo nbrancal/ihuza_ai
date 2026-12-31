@@ -293,6 +293,31 @@ def test_opportunities_not_awarded_filter(client):
     assert all(s["status"] != "awarded" for s in r.json()["suggestions"])
 
 
+def test_open_filter_keeps_open_tenders_most_urgent_first(client, monkeypatch):
+    from ihuza.api.main import state
+    rows, X = state["t26"]
+    ask = {"products": "diesel and petrol fuel", "k": 25}
+    close = [s["ocid"] for s in client.post("/match/opportunities", json=ask).json()["suggestions"]]
+    ends = dict(zip(close, ["2999-03-01", "2999-01-01", "2999-02-01", "2001-01-01"]))
+    changed = [r | ({"end_date": ends[r["ocid"]], "tender_status": "active", "status": "x"}
+                    if r["ocid"] in ends else {"end_date": "2001-01-01"}) for r in rows]
+    monkeypatch.setitem(state, "t26", (changed, X))
+    got = client.post("/match/opportunities", json=ask | {"status": "open"}).json()["suggestions"]
+    assert [s["ocid"] for s in got] == [close[1], close[2], close[0]]
+    assert [s["rank"] for s in got] == [1, 2, 3] and {s["status"] for s in got} == {"open"}
+
+
+def test_open_filter_says_when_nothing_is_open(client, monkeypatch):
+    from ihuza.api.main import state
+    rows, X = state["t26"]
+    monkeypatch.setitem(state, "t26", ([r | {"end_date": "2001-01-01"} for r in rows], X))
+    r = client.post("/match/opportunities", json={"products": "fuel", "status": "open"})
+    assert r.status_code == 200
+    assert r.json()["suggestions"] == [] and r.json()["n_related"] > 0
+    assert client.post("/match/opportunities", json={"products": "zzqx wvvk",
+                                                     "status": "open"}).status_code == 422
+
+
 def test_opportunities_kinyarwanda_and_validation(client):
     r = client.post("/match/opportunities", json={"products": "ifu y'ibigori n'ibishyimbo"})
     assert r.status_code == 200 and r.json()["translated_words"]

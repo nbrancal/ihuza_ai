@@ -429,13 +429,20 @@ def tender_evidence(x: dict):
                 f"current status and the deadline.</div>", unsafe_allow_html=True)
 
 
-def tenders_chat(res: dict, what: str) -> tuple:
+def tenders_chat(res: dict, what: str, only_open: bool = False) -> tuple:
     sugg = res["suggestions"]
+    if not sugg and only_open:
+        n = res.get("n_related", 0)
+        return (f"I found **no open tender** for *{md(what)}*{understood(res)} in the data I "
+                f"have. {plural(n, 'earlier tender')} {'is' if n == 1 else 'are'} close to it "
+                "and can show you who buys these products.", [], "")
     if not sugg:
         return (f"I found no recent tender worded like *{md(what)}*. Try a broader word, or "
                 "another product from the list.", [], "")
-    intro = (f"I found **{plural(len(sugg), 'recent tender')}** for *{md(what)}*"
-             f"{understood(res)}: {tender_counts(sugg)}")
+    kind = "open tender" if only_open else "recent tender"
+    intro = (f"I found **{plural(len(sugg), kind)}** for *{md(what)}*"
+             f"{understood(res)}{', closest deadline first' if only_open else ''}: "
+             f"{tender_counts(sugg)}")
     items = []
     for x in sugg:
         items.append({"rank": x["rank"],
@@ -443,8 +450,9 @@ def tenders_chat(res: dict, what: str) -> tuple:
                               f"{md(x['buyer_name'])}  \n{tender_badges(x)}",
                       "evidence": lambda x=x: tender_evidence(x),
                       "fb": ("opportunity", res["query_id"], x["ocid"], x["rank"])})
-    outro = ("Search a title on Umucyo for the documents and the latest status. Awarded "
-             "tenders still show who buys your products.")
+    outro = ("Search a title on Umucyo for the documents and the latest status. "
+             + ("Check the exact closing hour there too." if only_open else
+                "Awarded tenders still show who buys your products."))
     return intro, items, outro
 
 
@@ -729,7 +737,13 @@ if PAGE == "buyers":
                             "Search your registered business, pick it, and press Find buyers.")
 
 # ---------------------------------------------------------------- recent tenders for a business
-OPP_STATUS = {"any": "All recent tenders", "not_awarded": "Not yet awarded"}
+OPP_STATUS = {"open": "Open now", "not_awarded": "Not awarded", "any": "All recent"}
+
+
+def show_all_tenders():
+    ss["ostatus"], ss["opp_again"] = "any", True
+
+
 
 if PAGE == "opportunities":
     section("Recent tenders for your products",
@@ -746,15 +760,18 @@ if PAGE == "opportunities":
                  label_visibility="collapsed")
         oprod = product_picker("oprod", "What products do you supply?",
                                "Start typing a product, e.g. banana, fuel ...", PRODUCT_EXAMPLES)
-        ostatus = st.segmented_control("Show", list(OPP_STATUS), default="any", key="ostatus",
+        ostatus = st.segmented_control("Show", list(OPP_STATUS), default="open", key="ostatus",
                                        format_func=OPP_STATUS.get, width="stretch",
-                                       help="Many recent tenders in the release already have an "
-                                            "award; those still show who buys your products.") \
-            or "any"
+                                       help="Open now: the deadline has not passed, closest "
+                                            "deadline first. Not awarded: also those past "
+                                            "their deadline with no award published. All "
+                                            "recent: awarded ones too, to see who buys your "
+                                            "products.") or "open"
         ok_ = st.select_slider("Results", [5, 10, 25], value=10, key="ok")
         osig = ("opp", oprod.strip(), ostatus, ok_)
         if st.button("Find tenders", type="primary", icon=":material/auto_awesome:",
-                     disabled=len(oprod.strip()) < 3, key="ogo", width="stretch"):
+                     disabled=len(oprod.strip()) < 3, key="ogo", width="stretch") \
+                or ss.pop("opp_again", False):
             run("opp_res", osig, "/match/opportunities",
                 {"products": oprod.strip(), "status": ostatus, "k": ok_},
                 "Comparing with recent tenders ...")
@@ -764,12 +781,15 @@ if PAGE == "opportunities":
         if res:
             what = short(ss.get("oprod_shown", oprod), 80)
             chat_results(f"Who is buying *{md(short(ss.get('oprod_shown', oprod), 120))}* now?",
-                         *tenders_chat(res, what), "opp_res",
+                         *tenders_chat(res, what, ostatus == "open"), "opp_res",
                          ([{"rank": x["rank"], "title": x["title"], "buyer": x["buyer_name"],
                             "published": x["published"], "deadline": x["deadline"],
                             "status": x["status"], "shared_words": ", ".join(x["shared_words"]),
                             "ocid": x["ocid"]} for x in res["suggestions"]],
-                          "ihuza_recent_tenders.csv", "exp_opp"))
+                          "ihuza_recent_tenders.csv", "exp_opp") if res["suggestions"] else None)
+            if not res["suggestions"]:
+                st.button("Show earlier tenders", icon=":material/history:", key="oall",
+                          on_click=show_all_tenders)
         elif "opp_res" not in ss:
             empty_state("📣", "Recent tenders for your products will appear here",
                         "Name the products you supply, then press Find tenders.")

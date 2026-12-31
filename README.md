@@ -143,7 +143,7 @@ The dashboard runs the API in the same process. To call a separate API set
 | `GET /suppliers?q=`, `GET /buyers?q=` | Search registered companies (likely individuals are not listed) and buyers |
 | `GET /tenders/recent?q=` | Recent goods tenders with their published status (`/tenders/2026` and `/tenders/open` kept as aliases) |
 | `POST /match/business` | Business description -> up to 5 buyers with evidence and a next step |
-| `POST /match/opportunities` | Products a business supplies -> the closest recent goods tenders, with shared words and published status; `status=not_awarded` filter |
+| `POST /match/opportunities` | Products a business supplies -> the closest recent goods tenders, with shared words and published status; `status=open` (closest deadline first) or `not_awarded` filter |
 | `POST /match/supplier` | Registered supplier -> buyers with its history and evidence |
 | `POST /match/tender` | Tender (`ocid` or `text`) -> suppliers with evidence; `mode`, `woman_led_only` |
 | `POST /feedback`, `GET /feedback/summary` | Helpful / not helpful; counts are public, comments admin-only |
