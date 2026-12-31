@@ -1,4 +1,4 @@
-"""Download the newest Umucyo open data for the weekly update.
+"""Download the newest Umucyo open data for the daily update.
 
 Two public sources, no login:
   history   the full 2016-today record as CSV, refreshed about once a month by the Open

@@ -166,9 +166,9 @@ POST /match/business
 - Only the project's own `.joblib` files are loaded (pickle files can run code).
 - Human oversight: suggestions only; no automatic decision, and no chance of winning is shown.
 - CI: `.github/workflows/tests.yml` runs all tests on every push.
-- **Weekly update:** `.github/workflows/update-data.yml` downloads new Umucyo data every Monday,
+- **Daily update:** `.github/workflows/update-data.yml` checks for new Umucyo data every day,
   retrains the model and publishes it only if it passes the checks
-  ([docs/weekly_update.md](docs/weekly_update.md)). The results in this file belong to the
+  ([docs/data_update.md](docs/data_update.md)). The results in this file belong to the
   committed model.
 
 ## 8. Deployment

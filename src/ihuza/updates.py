@@ -1,6 +1,6 @@
-"""Loads the weekly update in the running app.
+"""Loads the newest data update in the running app.
 
-The weekly GitHub job (update-data.yml) publishes a new model, tender list and evidence as a
+The daily GitHub job (update-data.yml) publishes a new model, tender list and evidence as a
 GitHub release and points `manifest.json` in the release `data-latest` at it. The app reads
 that small file at start and every few hours, downloads a newer version once, checks size
 and SHA-256 of every file, and uses it. If anything fails, the app keeps the version it has;

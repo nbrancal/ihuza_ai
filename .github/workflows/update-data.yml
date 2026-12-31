@@ -1,6 +1,7 @@
-# Weekly update: downloads the newest Umucyo open data, cleans it, retrains the model, tests
+# Daily update: downloads the newest Umucyo open data, cleans it, retrains the model, tests
 # it against the committed one, and publishes the result as a release. The live app loads the
-# release by itself within a few hours; nothing is committed to the repository.
+# release by itself within a few hours; nothing is committed to the repository. On days when
+# Umucyo has released nothing new, the job stops early and publishes nothing.
 #
 # Raw data exists only on the temporary machine and is gone when the job ends. If any step
 # fails, nothing is published and the app keeps the version it has.
@@ -9,7 +10,7 @@ name: update-data
 
 on:
   schedule:
-    - cron: "23 3 * * 1"        # Mondays 03:23 UTC = 05:23 in Kigali
+    - cron: "23 3 * * *"        # every day 03:23 UTC = 05:23 in Kigali
   workflow_dispatch:
 
 permissions:
@@ -44,6 +45,19 @@ jobs:
           IHUZA_UPDATES_URL: ${{ env.HOME_URL }}/data-latest/manifest.json
         run: |
           python -c "from ihuza import updates; print(updates.latest() or 'src/artifacts')" | tee current.txt
+
+      # the history file (about 370 MB) changes about once a month: keep it between runs
+      - name: Find the current history file
+        id: history
+        run: |
+          stamp=$(python -c "import requests; from ihuza.pipeline.fetch_umucyo import HISTORY_URL as u; \
+          r = requests.get(u, stream=True, timeout=60); r.raise_for_status(); \
+          print(r.headers.get('Content-Length', 'unknown'))")
+          echo "stamp=$stamp" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: src/data/weekly/raw/history.csv.tar.gz
+          key: umucyo-history-${{ steps.history.outputs.stamp }}
 
       - name: Download from Umucyo
         run: python -m ihuza.pipeline.fetch_umucyo

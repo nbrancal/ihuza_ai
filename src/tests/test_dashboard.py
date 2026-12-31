@@ -1,4 +1,4 @@
-"""Every page of the dashboard opens without an error, with and without a weekly update."""
+"""Every page of the dashboard opens without an error, with and without a data update."""
 from pathlib import Path
 
 import pytest
@@ -33,3 +33,7 @@ def test_every_page_opens(client, monkeypatch, manifest):
         assert not at.exception, (page, at.exception[0].message)
         shown = [c.value for c in at.sidebar.caption]
         assert ("Data updated to 3 Jan 2027" in shown) == bool(manifest)
+        if page == "opportunities":             # users must see how fresh the tenders are
+            note = " ".join(i.value for i in at.info)
+            assert "For newer tenders, check [Umucyo]" in note
+            assert ("Tenders up to 3 Jan 2027" in note) == bool(manifest)

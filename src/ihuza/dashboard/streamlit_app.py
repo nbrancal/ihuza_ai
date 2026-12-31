@@ -264,7 +264,7 @@ def fill(target: str, pick_key: str, examples: dict):
 
 # ---------------------------------------------------------------- type-ahead products
 def product_file() -> Path:
-    """products.json of the version in use (a weekly update or the committed one)."""
+    """products.json of the version in use (a data update or the committed one)."""
     committed = APP.parents[1] / "artifacts" / "products.json"
     if api.base_url:
         return committed
@@ -491,7 +491,7 @@ def suppliers_chat(res: dict, what: str) -> tuple:
         outro = (f"This tender was awarded to {md(', '.join(sorted(winners)))}; "
                  + (f"I ranked it **#{hit[0]['rank']}**. " if hit else
                     f"it is not in this top {len(sugg)}. ")
-                 + ("The model learns from new awards every week, so this may be one it has "
+                 + ("The model learns from new awards as they are published, so this may be one it has "
                     "already learned from. " if V.get("trained_through") else ""))
     outro += "Prices, eligibility and capacity are not checked; a person decides."
     return intro, items, outro
@@ -735,6 +735,9 @@ if PAGE == "opportunities":
     section("Recent tenders for your products",
             "Goods tenders of the last months whose wording is closest to what you supply. "
             "See who is buying now, and check each tender on Umucyo before bidding.")
+    st.info((f"**Tenders up to {nice_date(V['data_through'])}.** " if V.get("data_through") else "")
+            + "Umucyo's open data comes out some days after its website. For newer tenders, "
+            f"check [Umucyo]({UMUCYO}).", icon=":material/schedule:")
     left, right = st.columns([5, 7], gap="large")
     with left, st.container(key="panel_opp"):
         label("Try an example")
@@ -910,7 +913,7 @@ if PAGE == "model":
     if wk:
         n5 = {k: wk[k]["new"]["Hit@5"] for k in ("full", "short")}
         c5 = {k: wk[k]["current"]["Hit@5"] for k in ("full", "short")}
-        st.info(f"**Latest weekly check** (data to {nice_date(V['data_through'])}). On "
+        st.info(f"**Latest model check** (data to {nice_date(V['data_through'])}). On "
                 f"{wk['n_tenders']:,} tenders awarded since {nice_date(wk['cut'])}, unseen by "
                 f"both, the retrained model put the real winner in the top 5 for "
                 f"**{pct(n5['full'])}** (original model {pct(c5['full'])}); for one-line "

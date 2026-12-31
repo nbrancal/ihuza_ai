@@ -65,7 +65,7 @@ log = logging.getLogger("ihuza.api")
 
 
 def load_version(folder: Path) -> dict:
-    """Everything one version of the app needs: the committed files or a weekly update."""
+    """Everything one version of the app needs: the committed files or a data update."""
     # Only ever load our own artifacts: joblib/pickle files can run code when loaded.
     out = {"folder": folder, "manifest": updates.read_manifest(folder),
            "model": joblib.load(folder / "ihuza_model.joblib")}
@@ -86,14 +86,14 @@ def load_version(folder: Path) -> dict:
 
 
 def first_version() -> dict:
-    """The newest weekly update if there is a sound one, else the committed files."""
+    """The newest data update if there is a sound one, else the committed files."""
     if updates.enabled():
         for find in (updates.latest, updates.saved):
             try:
                 if folder := find():
                     return load_version(folder)
             except Exception as e:  # noqa: BLE001  a bad update must not stop the app
-                log.warning("weekly update not used: %s", e)
+                log.warning("data update not used: %s", e)
     return load_version(ARTIFACTS)
 
 
@@ -106,7 +106,7 @@ def watch_updates(stop: threading.Event) -> None:
             try:
                 state["next"] = load_version(folder)
             except Exception as e:  # noqa: BLE001
-                log.warning("weekly update not used: %s", e)
+                log.warning("data update not used: %s", e)
 
 
 def switch_if_ready() -> None:

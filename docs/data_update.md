@@ -1,6 +1,10 @@
-# Weekly data and model update
+# Daily data and model update
 
-Every Monday morning GitHub updates Ihuza AI by itself. No computer needs to be on.
+Every morning (about 05:23 in Kigali) GitHub checks Umucyo's open data and updates Ihuza AI by
+itself. No computer needs to be on. If Umucyo has released nothing new, nothing changes.
+
+The open data can be some days behind the Umucyo website, so the newest tenders may be missing.
+The app shows the date of its data and sends users to Umucyo for anything newer.
 
 | Step | What happens | File |
 |---|---|---|
@@ -20,7 +24,7 @@ after both were trained. It is used only if, for full texts and for one-line req
 
 If it fails, the earlier model stays and only the tender list is refreshed. After passing, the
 model is trained once more on every tender, so it also knows the newest ones. The score weights
-and the 0.3 / 0.7 blend are not changed by the weekly job.
+and the 0.3 / 0.7 blend are not changed by the daily job.
 
 The 2025 test result in the app and the reports belongs to the original model and does not change.
 

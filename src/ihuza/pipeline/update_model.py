@@ -1,4 +1,4 @@
-"""Weekly update: clean the new data, retrain, test, and package what the app may load.
+"""Data update: clean the new data, retrain, test, and package what the app may load.
 
     1. Clean   history + Umucyo's newest months (clean_umucyo.py)
     2. Test    a candidate trained only on tenders published before a cut date, against the
@@ -217,7 +217,7 @@ def write_manifest(rel: Path, info: dict, base_url: str, now: datetime) -> dict:
 def summary(m: dict) -> str:
     c, t = m["model_check"], m["tenders"]
     s = t["by_status"]
-    lines = [f"## Ihuza AI weekly update {m['version']}", "",
+    lines = [f"## Ihuza AI data update {m['version']}", "",
              f"- Newest Umucyo record: **{m['data_through']}**",
              f"- Tenders listed (last 12 months): **{t['listed']:,}**, {s.get('open', 0)} open, "
              f"{s.get('awarded', 0):,} awarded",
